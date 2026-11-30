@@ -527,3 +527,11 @@ details.tf-d[open]>summary{margin-bottom:10px}
 .schart .sc-dot{fill:var(--accent)}
 .sc-key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--accent)}
 .sc-key.ok{background:#6E9BC9}.sc-key.short{background:var(--spend)}
+/* sleep toggle */
+.slbar{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-radius:18px;padding:12px 14px;background:var(--surface);color:inherit;font:inherit;box-shadow:var(--shadow);cursor:pointer}
+.slbar .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.slbar-i{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--night);font-size:1.1rem;flex:none}
+.slbar-go{background:var(--night);color:#fff;border-radius:999px;padding:7px 14px;font-weight:700;font-size:.85rem;flex:none}
+.slnow{background:linear-gradient(160deg,#17213A,#0B0E0E)!important;color:#EAF0FF}
+.slnow .big{font-size:2rem}
+.slbtn.wake{background:#FFD98A;color:#3A2A00;border:0;padding:12px 18px;font-weight:800;border-radius:999px;flex:none}

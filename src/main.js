@@ -662,21 +662,19 @@ function topTasks(k){
   return [...urgent,...due];
 }
 function morningCard(k){
-  const d=day(k), hr=new Date().getHours(), ckDone=d.sleep&&d.mood&&!(d.bed&&!d.wake), plan=d.plan;
+  const d=day(k), hr=new Date().getHours(), ckDone=d.mood&&(d.sleep||slActive()), plan=d.plan;
   if(hr>=12 || (ckDone && (plan||!SAMPLE))) return "";
   return `<section class="card sky span-all"><div class="card-h"><h2>Good start</h2><span class="tiny muted">Shows until you've done it</span></div>
-    ${ckDone?"":`<div class="stack" style="gap:6px"><span class="eyebrow">Sleep last night</span>${sleepForm(k)}</div>
+    ${ckDone?"":`${d.sleep||slActive()?"":`<div class="stack" style="gap:6px"><span class="eyebrow">Forgot to tap the sleep button? Add last night</span>${sleepForm(k)}</div>`}
     <div class="stack" style="gap:6px"><span class="eyebrow">Mood</span><div class="moods">${MOODS.map(([v,e,l])=>`<button data-mood="${v}" aria-pressed="${String(d.mood)===v}" aria-label="${l}"><span>${e}</span><small>${l}</small></button>`).join("")}</div></div>`}
     ${SAMPLE&&!plan?`<div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><span class="small">Get your top 3 for today from your tasks, meetings and habits.</span><button class="btn sm" id="plan-btn">Plan my day</button></div>`:""}</section>`;
 }
 function eveningCard(k){
   const d=day(k), hr=new Date().getHours(); if(hr<19) return "";
   const jw=words(jText(k)), rv=d.review;
-  const tk=addDays(k,1), inBed=!!day(tk).bed;
-  if(rv && jw && inBed) return "";
+  if(rv && jw) return "";
   return `<section class="card butter span-all"><div class="card-h"><h2>Wind down</h2><span class="tiny muted">Evening</span></div>
-    <div class="row between"><span class="small">${inBed?`Bed time saved: ${fmtTime(day(tk).bed)} 🌙`:"Heading to sleep? One tap saves your bed time."}</span><button class="btn sm" ${inBed?'data-sledit="'+tk+'"':"data-bednow"} style="background:var(--ink);color:var(--surface)">${inBed?"Change":"Going to bed"}</button></div>
-    <div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><span class="small">${rv?"Day reviewed ✓":"How did today go? A 1-minute review."}</span><button class="btn sm" data-act="review">${rv?"Edit review":"Review my day"}</button></div>
+    <div class="row between"><span class="small">${rv?"Day reviewed ✓":"How did today go? A 1-minute review."}</span><button class="btn sm" data-act="review">${rv?"Edit review":"Review my day"}</button></div>
     <div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><span class="small">${jw?`Journal: ${jw} words today ✓`:"Nothing in today's journal yet."}</span><button class="btn ghost sm" data-go="journal">${jw?"Open journal":"Write today's journal"}</button></div></section>`;
 }
 function doneLine(k){
@@ -705,6 +703,7 @@ views.today = { html(){
   const bl=blocksOn(k);
   return `<div class="head static"><span class="eyebrow">${esc(new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"}))}</span><div class="row between" style="flex-wrap:nowrap;align-items:flex-end"><h1 class="hello">${greet}, ${esc(firstName())}</h1><button class="icon-btn phone-only" data-act="settings" aria-label="Settings">⚙</button></div><span class="small muted">${summary}</span></div>
   ${cmdBar()}
+  ${slActive()?sleepButton(true):(new Date().getHours()>=20||new Date().getHours()<4)?sleepButton(false):""}
   ${nowNext(k)}
   <div class="hero hero4">
     ${stat(n0(num(d.steps)),"","Steps · goal "+n0(g.steps),'data-act="steps"',g.steps?num(d.steps)/g.steps*100:0)}
@@ -712,6 +711,7 @@ views.today = { html(){
     ${stat(fsess,"/ "+fs.goal,"Focus · "+fmtMins(focusMinsOn(k)),'data-go="focus"',fsess/fs.goal*100)}
     ${stat(hDone,"/ "+hs.length,"Habits done",'data-go="habits"',hs.length?hDone/hs.length*100:0)}
   </div>
+  ${slActive()||new Date().getHours()>=20||new Date().getHours()<4?"":sleepButton(false)}
   ${doneLine(k)}
   <div class="grid g3 tgrid">
   ${morningCard(k)}
@@ -1693,47 +1693,66 @@ document.addEventListener("click", e=>{
 function sleepChart(ws){
   const g=slGoal(), wide=matchMedia("(min-width:760px)").matches, W=wide?700:360, H=wide?320:300, L=wide?52:44, R=8, T=28, B=30, cw=(W-L-R)/7;
   const days7=[...Array(7)].map((_,i)=>day(addDays(ws,i)));
-  const pts=[off20(g.bed),off20(g.wake)]; days7.forEach(d=>{ if(d.bed) pts.push(off20(d.bed)); if(d.wake) pts.push(off20(d.wake)); });
+  const pts=[]; days7.forEach(d=>{ if(d.bed) pts.push(off20(d.bed)); if(d.wake) pts.push(off20(d.wake)); }); if(!pts.length) pts.push(off20("23:00"),off20("07:00"));
   const lo=Math.max(0,Math.floor((Math.min(...pts)-60)/120)*120), hi=Math.min(1440,Math.ceil((Math.max(...pts)+30)/120)*120), span=hi-lo;
   const y=m=>T+(Math.min(hi,Math.max(lo,m))-lo)/span*(H-T-B);
   let grid="";
   for(let h=lo;h<=hi;h+=120){ const yy=y(h); grid+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" class="sc-grid"/><text x="${L-6}" y="${yy+4}" text-anchor="end" class="sc-ax">${fmtTime(fromMin(1200+h)).replace(":00","")}</text>`; }
-  const gb=y(off20(g.bed)), gw=y(off20(g.wake));
-  grid+=`<rect x="${L}" y="${gb}" width="${W-L-R}" height="${gw-gb}" class="sc-band"/><text x="${W-R-4}" y="${gb-5}" text-anchor="end" class="sc-ax">goal ${fmtTime(g.bed)} – ${fmtTime(g.wake)}</text>`;
   let bars="";
   for(let i=0;i<7;i++){ const k=addDays(ws,i), d=day(k), m=sleepMins(d), cx=L+cw*i+cw/2, bw=Math.min(40,cw*.55);
-    { const nk=addDays(k,-1); bars+=`<text x="${cx}" y="${H-12}" text-anchor="middle" class="sc-ax ${k===todayKey()?"sc-today":""}">${k===todayKey()?"Last night":parseKey(nk).toLocaleDateString("en-IN",{weekday:"short"})+" "+parseKey(nk).getDate()}</text>`; }
+    { const nk=addDays(k,-1); bars+=`<text x="${cx}" y="${H-12}" text-anchor="middle" class="sc-ax ${k===todayKey()?"sc-today":""}">${parseKey(nk).toLocaleDateString("en-IN",{weekday:"short"})+(wide?" "+parseKey(nk).getDate():"")}</text>`; }
     if(!m && !d.bed) continue;
-    const exact=!!(d.bed&&d.wake), b0=d.bed?off20(d.bed):off20(g.wake)-(m||0), b1=d.wake?off20(d.wake):(d.bed?null:off20(g.wake));
+    const exact=!!(d.bed&&d.wake), b0=d.bed?off20(d.bed):off20("07:00")-(m||0), b1=d.wake?off20(d.wake):(d.bed?null:off20("07:00"));
     if(b1==null){ bars+=`<circle cx="${cx}" cy="${y(b0)}" r="5" class="sc-dot"/>`; continue; }
-    const y0=y(b0), y1=y(Math.max(b1,b0+10)), cls=m<(g.h-1.5)*60?"short":m>=(g.h-.5)*60?"good":"ok";
+    const y0=y(b0), y1=y(Math.max(b1,b0+10)), cls="good";
     bars+=`<g class="sc-bar ${cls} ${exact?"":"est"}" data-sledit="${k}" role="button" aria-label="${fmtDay(k)}: ${fmtDur(m)}${exact?`, ${fmtTime(d.bed)} to ${fmtTime(d.wake)}`:""}"><rect x="${cx-bw/2}" y="${y0}" width="${bw}" height="${y1-y0}" rx="${Math.min(10,bw/2)}"/><text x="${cx}" y="${y0-7}" text-anchor="middle" class="sc-lab">${fmtDur(m)}</text></g>`;
   }
   return `<svg class="schart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Sleep this week: bars show when you slept and for how long">${grid}${bars}</svg>`;
 }
 function sleepView(){
-  const k=todayKey(), g=slGoal(), d=day(k), m=sleepMins(d);
+  const k=todayKey(), d=day(k), m=sleepMins(d);
   const ws=addDays(k,-6+SLW*7), ks=[...Array(7)].map((_,i)=>addDays(ws,i)).filter(x=>x<=k);
   const ms=ks.map(x=>sleepMins(day(x))).filter(Boolean), ex=ks.filter(x=>day(x).bed&&day(x).wake);
   const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
   const avgBed=ex.length?fromMin(avg(ex.map(x=>off20(day(x).bed)))+1200):null, avgWake=ex.length?fromMin(avg(ex.map(x=>off20(day(x).wake)))+1200):null;
   const spread=ex.length>1?Math.round((Math.max(...ex.map(x=>off20(day(x).bed)))-Math.min(...ex.map(x=>off20(day(x).bed))))/2):null;
-  const debt=ms.reduce((a,x)=>a+Math.max(0,g.h*60-x),0);
+  const prev7=[...Array(7)].map((_,i)=>sleepMins(day(addDays(k,-1-i)))).filter(Boolean), base=prev7.length?Math.round(avg(prev7)):null;
   const tile2=(l,v,sub2="")=>`<div class="tile"><span class="eyebrow">${l}</span><span class="v">${v}</span>${sub2?`<span class="tiny muted">${sub2}</span>`:""}</div>`;
-  const recent=[...Array(14)].map((_,i)=>addDays(k,-i)).filter(x=>sleepMins(day(x))||day(x).bed);
-  const pending=d.bed&&!d.wake;
-  return `<section class="card night"><div class="card-h"><h2>Last night</h2><button class="btn sm" data-sledit="${k}">${m?"Edit":"Log sleep"}</button></div>
-      ${m&&!pending?`<div class="row between" style="align-items:flex-end"><div><div class="big">${fmtDur(m)}</div><span class="small" style="opacity:.75">${d.bed&&d.wake?`${fmtTime(d.bed)} → ${fmtTime(d.wake)}`:"Hours only"}</span></div>
-        <span class="small" style="opacity:.8">${m>=g.h*60?"Goal met ✓":`${fmtDur(g.h*60-m)} under your ${g.h}h goal`}</span></div>`
-      :`${pending?`<p class="small" style="opacity:.8;margin:0">Went to bed at ${fmtTime(d.bed)}. When did you wake up?</p>`:""}${sleepForm(k)}`}</section>
+  const recent=[...Array(14)].map((_,i)=>addDays(k,-i)).filter(x=>sleepMins(day(x)));
+  return `${sleepButton(true)}
+    <section class="card"><div class="card-h"><h2>Last sleep</h2><button class="btn ghost sm" data-sledit="${k}">${m?"Edit":"Add by hand"}</button></div>
+      ${m?`<div class="row between" style="align-items:flex-end"><div><div class="big">${fmtDur(m)}</div><span class="small muted">${d.bed&&d.wake?`${fmtTime(d.bed)} → ${fmtTime(d.wake)}`:"Hours only"}</span></div>
+        ${base?`<span class="small muted">${Math.abs(m-base)<15?"About your usual":`${fmtDur(Math.abs(m-base))} ${m>base?"more":"less"} than your 7-day average`}</span>`:""}</div>`
+      :`<p class="empty">Nothing saved for last night yet. Use the sleep button, or add the times by hand.</p>`}</section>
     <section class="card"><div class="card-h"><h2>${SLW===0?"Last 7 nights":`${fmtDay(ws)} – ${fmtDay(addDays(ws,6))}`}</h2><div class="row"><button class="icon-btn" data-slw="-1" aria-label="Previous week">‹</button><button class="icon-btn" data-slw="1" aria-label="Next week" ${SLW===0?"disabled":""}>›</button></div></div>
-      ${sleepChart(ws)}
-      <div class="row tiny muted" style="gap:14px"><span><i class="sc-key good"></i>Near goal</span><span><i class="sc-key ok"></i>A bit short</span><span><i class="sc-key short"></i>Short night</span><span>Each bar is one night. Tap to edit.</span></div></section>
-    <div class="tiles">${tile2("Avg sleep",ms.length?fmtDur(Math.round(avg(ms))):"–",ms.length?`${ms.length} night${ms.length===1?"":"s"} logged`:"")}${tile2("Avg bed time",avgBed?fmtTime(avgBed):"–",spread!=null?`± ${spread} min`:"")}${tile2("Avg wake-up",avgWake?fmtTime(avgWake):"–")}${tile2("Sleep debt",ms.length?fmtDur(debt):"–",`vs ${g.h}h a night`)}</div>
-    <section class="card"><div class="card-h"><h2>Recent nights</h2><button class="link" data-slgoal>Sleep goal: ${g.h}h</button></div>
-      ${recent.length?`<div class="list">${recent.map(x=>{ const dx=day(x), mx=sleepMins(dx); return `<button class="item tap" data-sledit="${x}" style="width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0;font:inherit;color:inherit"><div class="grow"><strong>${esc(x===k?"Last night":fmtDay(addDays(x,-1))+" night")}</strong><div class="tiny muted">${dx.bed&&dx.wake?`${fmtTime(dx.bed)} → ${fmtTime(dx.wake)}`:dx.bed?`Bed ${fmtTime(dx.bed)} · wake-up not saved`:"Hours only"}${dx.sleepQ?" · "+["Badly","Okay","Well","Great"][dx.sleepQ-1]:""}</div></div><span class="num">${fmtDur(mx)}</span></button>`; }).join("")}</div>`
-        :`<p class="empty">No nights logged yet. Tap "Going to bed" in the evening, then save your wake-up in the morning.</p>`}</section>`;
+      ${ms.length?sleepChart(ws):`<p class="empty">No sleep saved in these 7 nights.</p>`}
+      <span class="tiny muted">Each bar is one night, from when you slept to when you woke up. Tap a bar to fix it.</span></section>
+    <div class="tiles">${tile2("Avg sleep",ms.length?fmtDur(Math.round(avg(ms))):"–",ms.length?`${ms.length} night${ms.length===1?"":"s"}`:"")}${tile2("Avg sleep time",avgBed?fmtTime(avgBed):"–",spread!=null?`varies ± ${fmtDur(spread)}`:"")}${tile2("Avg wake-up",avgWake?fmtTime(avgWake):"–")}${tile2("Range",ms.length?`${fmtDur(Math.min(...ms))} – ${fmtDur(Math.max(...ms))}`:"–","shortest to longest")}</div>
+    <section class="card"><div class="card-h"><h2>Recent nights</h2></div>
+      ${recent.length?`<div class="list">${recent.map(x=>{ const dx=day(x), mx=sleepMins(dx); return `<button class="item tap" data-sledit="${x}" style="width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0;font:inherit;color:inherit"><div class="grow"><strong>${esc(x===k?"Last night":fmtDay(addDays(x,-1))+" night")}</strong><div class="tiny muted">${dx.bed&&dx.wake?`${fmtTime(dx.bed)} → ${fmtTime(dx.wake)}`:"Hours only"}${dx.sleepQ?" · "+["Badly","Okay","Well","Great"][dx.sleepQ-1]:""}</div></div><span class="num">${fmtDur(mx)}</span></button>`; }).join("")}</div>`
+        :`<p class="empty">No nights saved yet. Tap "Going to sleep" when you sleep and "I'm awake" when you wake up.</p>`}</section>`;
 }
+
+const slActive = () => { const a=settings().sleepActive; return a&&a.startedAt?a:null; };
+function startSleep(){ S.settings.sleepActive={startedAt:Date.now()}; saveSettings(); toast(`Good night 🌙 Sleeping since ${fmtTime(hmOf(Date.now()))}`); }
+function endSleep(){
+  const a=slActive(); if(!a) return; const end=Date.now(), mins=Math.round((end-a.startedAt)/60000);
+  S.settings.sleepActive=null; saveSettings();
+  if(mins<10){ toast("Under 10 minutes, so it wasn't saved"); return; }
+  const k=todayKey(), prev=structuredClone(day(k));
+  mutDay(k,d=>{ d.bed=hmOf(a.startedAt); d.wake=hmOf(end); d.sleep=Math.round(mins/60*100)/100; d.sleepStart=a.startedAt; d.sleepEnd=end; });
+  toast(`Good morning ☀️ You slept ${fmtDur(mins)}`, ()=>{ S.days[k]=prev; put("days/"+k, prev); S.settings.sleepActive=a; saveSettings(); });
+}
+function sleepButton(big){
+  const a=slActive();
+  if(a){ const m=Math.round((Date.now()-a.startedAt)/60000);
+    return `<section class="card night slnow ${big?"":"compact"}"><div class="row between" style="flex-wrap:nowrap;gap:12px"><div><div class="eyebrow" style="opacity:.7">Sleeping since ${fmtTime(hmOf(a.startedAt))}</div><div class="big" id="sl-elapsed">${fmtDur(m)}</div></div>
+      <button class="btn slbtn wake" data-slwake>☀️ I'm awake</button></div></section>`; }
+  const lk=[...Array(3)].map((_,i)=>addDays(todayKey(),-i)).find(x=>sleepMins(day(x)));
+  return `<button class="slbar" data-slstart><span class="slbar-i">🌙</span><span class="grow"><strong>Going to sleep</strong><span class="tiny muted">${lk?`Last sleep ${fmtDur(sleepMins(day(lk)))}${day(lk).bed&&day(lk).wake?` · ${fmtTime(day(lk).bed)} → ${fmtTime(day(lk).wake)}`:""}`:"Tap when you sleep, tap again when you wake up"}</span></span><span class="slbar-go">Start</span></button>`;
+}
+document.addEventListener("click", e=>{ if(e.target.closest("[data-slstart]")) return startSleep(); if(e.target.closest("[data-slwake]")) return endSleep(); });
+setInterval(()=>{ const el=$("#sl-elapsed"), a=slActive(); if(el&&a) el.textContent=fmtDur(Math.round((Date.now()-a.startedAt)/60000)); }, 30000);
 
 function bootError(title, detail){
   $("#app").hidden=true; const l=$("#login"); l.hidden=false;
