@@ -266,7 +266,7 @@ function nextDue(t){
 }
 function completeTodo(id, done){
   const t=structuredClone(S.todos[id]); if(!t) return;
-  t.done=done; t.doneAt=done?Date.now():null; t.doneDay=done?todayKey():null;
+  t.done=done; t.doneAt=done?Date.now():null; t.doneDay=done?todayKey():null; if(done&&t.due&&t.due<todayKey()) t.wasBacklog=true;
   setDoc("todos", t);
   if(done && t.repeat && !t.spawned){
     const n=structuredClone(t); n.id=uid(); n.done=false; n.doneAt=null; n.doneDay=null; n.due=nextDue(t); n.createdAt=Date.now();
@@ -620,7 +620,7 @@ document.addEventListener("click", e => {
      delgym:()=>{ const [k,id]=arg.split("|"); const g2=(day(k).gym||[]).find(x=>x.id===id); mutDay(k,d=>d.gym=d.gym.filter(x=>x.id!==id)); toast("Removed",()=>mutDay(k,d=>d.gym.push(g2))); },
      csv:exportCsv }[act]||(()=>{}))();
 });
-document.addEventListener("change", e => { const c=e.target.closest("input[data-todo]"); if(c) completeTodo(c.dataset.todo, c.checked); });
+document.addEventListener("change", e => { const c=e.target.closest("input[data-todo]"); if(!c) return; const id=c.dataset.todo, on=c.checked; if(on&&S.todos[id]) popPts(c,tPts(S.todos[id])); setTimeout(()=>{ vt(()=>completeTodo(id,on)); if(on) afterTick(); }, on?260:0); });
 
 function todoRow(t, opts={}){
   const k=todayKey(); let due="";
@@ -658,7 +658,7 @@ function nowNext(k){
 function topTasks(k){
   const open=Object.values(S.todos).filter(t=>!t.done);
   const urgent=open.filter(t=>t.priority==="urgent").sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"));
-  const due=open.filter(t=>t.priority!=="urgent"&&t.due&&t.due<=k).sort((a,b)=>prioRank(a.priority)-prioRank(b.priority)||a.due.localeCompare(b.due)||(a.time||"99").localeCompare(b.time||"99"));
+  const due=open.filter(t=>t.priority!=="urgent"&&t.due===k).sort((a,b)=>prioRank(a.priority)-prioRank(b.priority)||a.due.localeCompare(b.due)||(a.time||"99").localeCompare(b.time||"99"));
   return [...urgent,...due];
 }
 function morningCard(k){
@@ -890,41 +890,139 @@ async function exportCsv(){
 }
 
 /* ================= TODOS ================= */
+
+/* ---- gamified to-dos ---- */
+const PTS={urgent:30, high:20, medium:10, low:5};
+const tPts = t => PTS[t.priority||"medium"]||10;
+const doneOn = k => Object.values(S.todos).filter(t=>t.done&&t.doneDay===k);
+const ptsOn = k => doneOn(k).reduce((a,t)=>a+tPts(t),0);
+const xpGoal = () => num(settings().todoXpGoal)||60;
+function levelOf(xp){ let lv=1, need=100, acc=0; while(xp>=acc+need){ acc+=need; lv++; need=100+(lv-1)*50; } return {lv, into:xp-acc, need}; }
+function todoStreak(){ let k=todayKey(), n=0; if(doneOn(k).length<3) k=addDays(k,-1); while(doneOn(k).length>=3){ n++; k=addDays(k,-1); } return n; }
+function todayLists(){
+  const k=todayKey(), all=Object.values(S.todos);
+  const open=all.filter(t=>!t.done&&(t.due===k||(t.priority==="urgent"&&(!t.due||t.due<k))))
+    .sort((a,b)=>prioRank(a.priority)-prioRank(b.priority)||(a.time||"99").localeCompare(b.time||"99")||(a.createdAt||0)-(b.createdAt||0));
+  const done=all.filter(t=>t.done&&t.doneDay===k).sort((a,b)=>(a.doneAt||0)-(b.doneAt||0));
+  return {open, done};
+}
+const backlogList = () => Object.values(S.todos).filter(t=>!t.done&&t.due&&t.due<todayKey()&&t.priority!=="urgent").sort((a,b)=>b.due.localeCompare(a.due)||prioRank(a.priority)-prioRank(b.priority));
+function todoBadges(){
+  const k=todayKey(), d=doneOn(k), {open}=todayLists(), wk=addDays(k,-6);
+  const busted=Object.values(S.todos).filter(t=>t.done&&t.wasBacklog&&t.doneDay>=wk).length;
+  return [["🌅","Early bird", d.some(t=>t.doneAt&&new Date(t.doneAt).getHours()<10), "A task done before 10 AM"],
+          ["🧹","Backlog buster", busted>=5, `${Math.min(busted,5)}/5 backlog tasks cleared this week`],
+          ["🎯","Zero day", !open.length&&d.length>0, "Clear everything on today's list"]];
+}
+function vt(fn){ if(document.startViewTransition && !matchMedia("(prefers-reduced-motion:reduce)").matches) document.startViewTransition(fn); else fn(); }
+function popPts(el,n){ try{ const r=el.getBoundingClientRect(), p=document.createElement("div"); p.className="ptspop"; p.textContent="+"+n; p.style.left=(r.left+r.width/2)+"px"; p.style.top=(r.top-6)+"px"; document.body.append(p); setTimeout(()=>p.remove(),950); }catch(e){} }
+function celebrate(){ const c=document.createElement("div"); c.className="confetti"; const cols=["#145F57","#F2B33D","#E8704A","#6AB3E6","#7BD4A8","#C58BE0"];
+  for(let i=0;i<46;i++){ const b=document.createElement("i"); b.style.left=Math.random()*100+"%"; b.style.background=cols[i%cols.length]; b.style.setProperty("--dx",(Math.random()*160-80)+"px"); b.style.setProperty("--r",(Math.random()*720-360)+"deg"); b.style.animationDelay=(Math.random()*.25)+"s"; c.append(b); }
+  document.body.append(c); setTimeout(()=>c.remove(),2000); }
+function afterTick(){ const k=todayKey(), {open,done}=todayLists(); let seen=false; try{ seen=localStorage.getItem("abhios-cleared")===k; }catch(e){}
+  if(!open.length && done.length && !seen){ try{ localStorage.setItem("abhios-cleared",k); }catch(e){} celebrate(); toast(`Day cleared 🎉 ${ptsOn(k)} points today`); } }
+function tickTodo(id, btn){
+  const t=S.todos[id]; if(!t) return;
+  if(t.done){ vt(()=>completeTodo(id,false)); return; }
+  const row=btn&&btn.closest(".titem"); if(row) row.classList.add("ticking"); if(btn) popPts(btn,tPts(t));
+  setTimeout(()=>{ vt(()=>completeTodo(id,true)); afterTick(); }, 330);
+}
+function moveTodo(id, where){
+  const t=structuredClone(S.todos[id]); if(!t) return; const prev=structuredClone(t), k=todayKey();
+  t.due = where==="today"?k : where==="tomorrow"?addDays(k,1) : null;
+  vt(()=>setDoc("todos",t));
+  toast(where==="today"?"Moved to today":where==="tomorrow"?"Pushed to tomorrow":"Moved to Someday", ()=>vt(()=>setDoc("todos",prev)));
+}
+function todoMeta(t, extra=""){
+  const k=todayKey(), cl=t.checklist||[];
+  const bits=[t.type==="Professional"?`<span class="pill acc">Pro</span>`:"", t.for?`<span class="tiny muted">${esc(t.for)}</span>`:"", ...(t.tags||[]).map(g=>`<span class="tiny muted">#${esc(g)}</span>`),
+    t.time&&!t.done?`<span class="tiny muted">⏰ ${esc(fmtTime(t.time))}</span>`:"", t.repeat?`<span class="tiny muted">↻ ${esc(t.repeat.freq==="custom"?`every ${t.repeat.every} days`:t.repeat.freq)}</span>`:"",
+    cl.length?`<span class="tiny muted">${cl.filter(c=>c.done).length}/${cl.length} steps</span>`:"", !t.done&&t.due&&t.due<k?`<span class="pill late">${esc(dayLabel(t.due))}</span>`:"", !t.done&&t.due&&t.due>addDays(k,0)&&extra!=="date"?`<span class="tiny muted">${esc(dayLabel(t.due))}</span>`:"", extra&&extra!=="date"?extra:""].filter(Boolean).join(" ");
+  return bits?`<div class="tmeta">${bits}</div>`:"";
+}
+function tItem(t, mode="today"){
+  const p=t.priority||"medium";
+  return `<div class="titem p-${p} ${t.done?"is-done":""}" data-tid="${esc(t.id)}" style="view-transition-name:tt-${esc(t.id)}">
+    <div class="tswipe" aria-hidden="true"><span class="sw-l">✓ ${t.done?"Undo":"Done"}</span><span class="sw-r">${mode==="today"?"Tomorrow →":"Today →"}</span></div>
+    <div class="tbody"><button class="tcheck" data-tcheck="${esc(t.id)}" aria-pressed="${!!t.done}" aria-label="${t.done?"Undo":"Finish"}: ${esc(t.title)}"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg></button>
+      <div class="grow" data-act="todo:${esc(t.id)}"><span class="ttl">${esc(t.title)}</span>${todoMeta(t, mode==="upcoming"?"date":"")}</div>
+      <span class="tpts">${p==="urgent"&&!t.done?"Urgent · ":""}+${tPts(t)}</span>
+      ${mode==="backlog"?`<div class="tacts"><button class="btn sm" data-tmove="${esc(t.id)}|today">→ Today</button><button class="btn ghost sm" data-tmove="${esc(t.id)}|someday">Someday</button><button class="btn ghost sm danger-t" data-tdel="${esc(t.id)}" aria-label="Delete">✕</button></div>`:""}
+    </div></div>`;
+}
+function gameCard(){
+  const k=todayKey(), pts=ptsOn(k), goal=xpGoal(), L=levelOf(Object.values(S.todos).filter(t=>t.done).reduce((a,t)=>a+tPts(t),0)), st=todoStreak();
+  return `<section class="card tgame"><div class="tg-top"><div class="tg-lv" title="Level"><small>LEVEL</small>${L.lv}</div>
+      <div class="grow" style="min-width:0"><div class="row between"><strong>${pts} <span class="muted" style="font-weight:600">/ ${goal} pts today</span></strong><span class="small">${st?`🔥 ${st} day${st===1?"":"s"}`:`<span class="muted">Streak: 3 tasks a day</span>`}</span></div>
+        <div class="tg-bar"><i style="width:${Math.min(100,pts/goal*100)}%"></i></div>
+        <div class="tiny muted" style="margin-top:4px">${L.need-L.into} pts to level ${L.lv+1}</div></div></div>
+    <div class="tg-badges">${todoBadges().map(([e,n,on,why])=>`<span class="tbadge ${on?"on":""}" title="${esc(why)}">${e} ${n}</span>`).join("")}</div></section>`;
+}
 const TF = { type:"", for:"", tag:"", prio:"", sort:"priority", group:"none", q:"", open:false };
 views.todos = { html(){
-  const s=sub.todos, all=Object.values(S.todos);
-  const count=b=>all.filter(t=>todoBucket(t)===b).length;
-  const segs=[["today",`Today ${count("today")+all.filter(t=>!t.done&&t.priority==="urgent"&&todoBucket(t)!=="today"&&todoBucket(t)!=="overdue").length||""}`],["upcoming","Upcoming"],["overdue",`Overdue${count("overdue")?" "+count("overdue"):""}`],["someday","Someday"],["done","Done"],["history","History"]];
-  let list = all.filter(t=>{ const b=todoBucket(t); if(s==="today") return b==="today"||(b==="overdue")||(!t.done&&t.priority==="urgent"&&b!=="upcoming"&&b!=="someday")||(!t.done&&t.priority==="urgent"); return b===s; });
-  if(s==="today") list=[...new Map(list.map(t=>[t.id,t])).values()];
-  if(TF.type) list=list.filter(t=>t.type===TF.type); if(TF.for) list=list.filter(t=>t.for===TF.for); if(TF.tag) list=list.filter(t=>(t.tags||[]).includes(TF.tag)); if(TF.prio) list=list.filter(t=>(t.priority||"medium")===TF.prio);
-  if(s==="history"&&TF.q){ const q=TF.q.toLowerCase(); list=list.filter(t=>(t.title+" "+(t.details||"")+" "+(t.for||"")+" "+(t.tags||[]).join(" ")).toLowerCase().includes(q)); }
-  const sorters={priority:(a,b)=>prioRank(a.priority)-prioRank(b.priority)||(a.due||"9").localeCompare(b.due||"9"),due:(a,b)=>(a.due||"9").localeCompare(b.due||"9")||prioRank(a.priority)-prioRank(b.priority),created:(a,b)=>(b.createdAt||0)-(a.createdAt||0)};
-  list.sort(s==="history"||s==="done"?(a,b)=>(b.doneAt||0)-(a.doneAt||0):sorters[TF.sort]);
-  if(s==="today"){ const u=list.filter(t=>t.priority==="urgent"), r=list.filter(t=>t.priority!=="urgent"); list=[...u,...r]; }
-  const fors=[...new Set([...(settings().forLists.Personal||[]),...(settings().forLists.Professional||[])])];
-  const tfOn=[TF.type,TF.for,TF.tag,TF.prio].filter(Boolean).length;
-  const filters=`<section class="card" style="gap:10px"><details class="tf-d" id="tf-d" ${TF.open||tfOn||matchMedia("(min-width:760px)").matches?"open":""}><summary>Filters and sort${tfOn?` · ${tfOn} on`:""}</summary><div class="form" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">
-    <label class="f">Type<select id="tf-type"><option value="">All</option><option ${TF.type==="Personal"?"selected":""}>Personal</option><option ${TF.type==="Professional"?"selected":""}>Professional</option></select></label>
-    <label class="f">For<select id="tf-for"><option value="">All</option>${fors.map(f=>`<option ${TF.for===f?"selected":""}>${esc(f)}</option>`).join("")}</select></label>
-    <label class="f">Tag<select id="tf-tag"><option value="">All</option>${settings().todoTags.map(g=>`<option ${TF.tag===g?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
-    <label class="f">Priority<select id="tf-prio"><option value="">All</option>${PRIOS.map(p=>`<option value="${p}" ${TF.prio===p?"selected":""}>${PRIO_LABEL[p]}</option>`).join("")}</select></label>
-    <label class="f">Sort<select id="tf-sort">${[["priority","Priority"],["due","Due date"],["created","Newest"]].map(([v,l])=>`<option value="${v}" ${TF.sort===v?"selected":""}>${l}</option>`).join("")}</select></label>
-    <label class="f">Group<select id="tf-group">${[["none","No groups"],["type","Type"],["for","For"],["priority","Priority"],["tag","Tag"]].map(([v,l])=>`<option value="${v}" ${TF.group===v?"selected":""}>${l}</option>`).join("")}</select></label></div></details>
-    ${s==="history"?`<input type="search" id="tf-q" placeholder="Search old tasks" value="${esc(TF.q)}" aria-label="Search history">`:""}
-    <div class="row between"><span class="tiny muted">${list.length} task${list.length===1?"":"s"}</span><button class="link" data-act="forlists">Edit For lists and tags</button></div></section>`;
-  let groups=[["",list]];
-  if(TF.group!=="none"){ const m=new Map(); list.forEach(t=>{ const ks=TF.group==="type"?[t.type]:TF.group==="for"?[t.for||"No For"]:TF.group==="priority"?[PRIO_LABEL[t.priority||"medium"]]:((t.tags||[]).length?t.tags:["No tag"]); ks.forEach(k2=>{ if(!m.has(k2)) m.set(k2,[]); m.get(k2).push(t); }); });
-    groups=[...m.entries()]; if(TF.group==="priority") groups.sort((a,b)=>PRIOS.indexOf(a[0].toLowerCase())-PRIOS.indexOf(b[0].toLowerCase())); }
-  const emptyMsg={today:"Nothing due today. Add a task or enjoy it.",upcoming:"No tasks with a future date.",overdue:"Nothing overdue.",someday:"Tasks without a date land here.",done:"Tasks you finish today show here until midnight, then move to History.",history:TF.q?"No old tasks match that search.":"Finished tasks are kept here forever."}[s];
-  const body=list.length?groups.map(([g,ts])=>`${g?`<div class="group-h">${esc(g)} · ${ts.length}</div>`:""}<div class="list">${ts.map(t=>todoRow(t,{history:s==="history"||s==="done"})).join("")}</div>`).join(""):`<p class="empty">${emptyMsg}</p>`;
-  return header("To-dos","Personal and professional",segs,s,`<button class="btn sm" data-act="newtodo">+ Task</button>`)+`<div class="stack" style="gap:14px">${filters}<section class="card">${body}</section></div>`;
+  if(!["today","backlog","upcoming","someday","history"].includes(sub.todos)) sub.todos="today";
+  const s=sub.todos, all=Object.values(S.todos), k=todayKey(), {open,done}=todayLists(), back=backlogList();
+  const segs=[["today",`Today${open.length?" "+open.length:""}`],["backlog",`Backlog${back.length?` <b class="segbadge">${back.length}</b>`:""}`],["upcoming","Upcoming"],["someday","Someday"],["history","History"]];
+  let body="";
+  if(s==="today"){
+    body=`${gameCard()}
+    <form class="tq" id="tq" autocomplete="off"><span class="tq-plus">+</span><input type="text" id="tq-in" placeholder="Add to today… (end with ! for high, !! for urgent)" aria-label="Add a task for today"><button class="btn sm">Add</button></form>
+    <section class="card">${open.length?`<div class="list">${open.map(t=>tItem(t,"today")).join("")}</div>`:done.length?`<div class="cleared"><div style="font-size:1.8rem">🎉</div><strong>Day cleared</strong><span class="small muted">Everything on today's list is done. ${ptsOn(k)} points earned.</span></div>`:`<p class="empty">A fresh list. Type above to add your first task for today.</p>`}
+      ${done.length?`<div class="tdiv">Done today · ${done.length}</div><div class="list">${done.map(t=>tItem(t,"today")).join("")}</div><span class="tiny muted">Done tasks stay here today and move to History tomorrow.</span>`:""}
+      ${back.length?`<button class="tback" data-seg="backlog">📥 ${back.length} unfinished task${back.length===1?"":"s"} waiting in Backlog <span>→</span></button>`:""}</section>
+    <p class="tiny muted swipe-hint">On your phone, swipe a task right to finish it or left to push it to tomorrow.</p>`;
+  } else if(s==="backlog"){
+    const g=[["Yesterday",t=>t.due===addDays(k,-1)],["This week",t=>t.due<addDays(k,-1)&&t.due>=addDays(k,-7)],["Older",t=>t.due<addDays(k,-7)]];
+    body=back.length?`<section class="card"><div class="card-h"><h2>Unfinished from earlier days</h2><button class="btn sm" data-tall="today">All → Today</button></div>
+      ${g.map(([n,f])=>{ const ts=back.filter(f); return ts.length?`<div class="tdiv">${n} · ${ts.length}</div><div class="list">${ts.map(t=>tItem(t,"backlog")).join("")}</div>`:""; }).join("")}</section>`
+      :`<section class="card"><div class="cleared"><div style="font-size:1.8rem">🧹</div><strong>Backlog is empty</strong><span class="small muted">Anything you don't finish on a day lands here the next morning.</span></div></section>`;
+  } else if(s==="upcoming"){
+    const ts=all.filter(t=>!t.done&&t.due&&t.due>k).sort((a,b)=>a.due.localeCompare(b.due)||prioRank(a.priority)-prioRank(b.priority));
+    const days=[...new Set(ts.map(t=>t.due))];
+    body=`<section class="card">${ts.length?days.map(d=>`<div class="tdiv">${esc(dayLabel(d))}</div><div class="list">${ts.filter(t=>t.due===d).map(t=>tItem(t,"upcoming")).join("")}</div>`).join(""):`<p class="empty">Nothing planned for later. Add a task with a future date.</p>`}</section>`;
+  } else if(s==="someday"){
+    const ts=all.filter(t=>!t.done&&!t.due&&t.priority!=="urgent").sort((a,b)=>prioRank(a.priority)-prioRank(b.priority)||(b.createdAt||0)-(a.createdAt||0));
+    body=`<section class="card">${ts.length?`<div class="list">${ts.map(t=>tItem(t,"someday")).join("")}</div>`:`<p class="empty">Ideas and tasks with no date live here.</p>`}</section>`;
+  } else {
+    let ts=all.filter(t=>t.done&&t.doneDay&&t.doneDay<k).sort((a,b)=>(b.doneAt||0)-(a.doneAt||0));
+    if(TF.q){ const q=TF.q.toLowerCase(); ts=ts.filter(t=>(t.title+" "+(t.details||"")+" "+(t.for||"")+" "+(t.tags||[]).join(" ")).toLowerCase().includes(q)); }
+    const days=[...new Set(ts.map(t=>t.doneDay))].slice(0,60);
+    body=`<input type="search" id="tf-q" placeholder="Search finished tasks" value="${esc(TF.q)}" aria-label="Search history">
+      <section class="card">${days.length?days.map(d=>{ const x=ts.filter(t=>t.doneDay===d); return `<div class="tdiv">${esc(dayLabel(d))} · ${x.length} done · ${x.reduce((a,t)=>a+tPts(t),0)} pts</div><div class="list">${x.map(t=>tItem(t,"history")).join("")}</div>`; }).join(""):`<p class="empty">${TF.q?"No finished tasks match that search.":"Tasks you finish move here the next day and stay forever."}</p>`}</section>`;
+  }
+  return header("To-dos","Personal and professional",segs,s,`<div class="row"><button class="icon-btn" data-act="forlists">Lists</button><button class="btn sm" data-act="newtodo">+ Task</button></div>`)+`<div class="stack" style="gap:14px">${body}</div>`;
 },
 after(){
-  { const d=$("#tf-d"); if(d) d.ontoggle=()=>{ if(!matchMedia("(min-width:760px)").matches) TF.open=d.open; }; }
-  [["#tf-type","type"],["#tf-for","for"],["#tf-tag","tag"],["#tf-prio","prio"],["#tf-sort","sort"],["#tf-group","group"]].forEach(([s,k])=>{ const el=$(s); if(el) el.onchange=()=>{ TF[k]=el.value; render(); }; });
   const q=$("#tf-q"); if(q) q.oninput=()=>{ TF.q=q.value; render(); };
+  const f=$("#tq"); if(f) f.onsubmit=e=>{ e.preventDefault(); const inp=$("#tq-in"); let v=inp.value.trim(); if(!v) return;
+    let pr="medium"; if(/!!\s*$/.test(v)){ pr="urgent"; v=v.replace(/!!\s*$/,""); } else if(/!\s*$/.test(v)){ pr="high"; v=v.replace(/!\s*$/,""); }
+    const t={id:uid(), title:v.trim(), type:/@work\b/i.test(v)?"Professional":"Personal", for:"", tags:[], priority:pr, due:todayKey(), time:"", repeat:null, checklist:[], details:"", done:false, doneAt:null, doneDay:null, createdAt:Date.now()};
+    t.title=t.title.replace(/\s*@work\b/i,"").trim(); vt(()=>setDoc("todos",t)); const ni=$("#tq-in"); if(ni){ ni.value=""; ni.focus(); } };
 }};
+document.addEventListener("click", e=>{
+  if(Date.now()<SWIPE_BLOCK){ if(e.target.closest(".titem")){ e.preventDefault(); e.stopPropagation(); return; } }
+  const c=e.target.closest("[data-tcheck]"); if(c){ e.stopPropagation(); tickTodo(c.dataset.tcheck,c); return; }
+  const m=e.target.closest("[data-tmove]"); if(m){ e.stopPropagation(); const [id,w]=m.dataset.tmove.split("|"); moveTodo(id,w); return; }
+  const dl=e.target.closest("[data-tdel]"); if(dl){ e.stopPropagation(); const o=S.todos[dl.dataset.tdel]; vt(()=>delDoc("todos",dl.dataset.tdel)); toast("Deleted",()=>vt(()=>setDoc("todos",o))); return; }
+  const al=e.target.closest("[data-tall]"); if(al){ e.stopPropagation(); const ids=backlogList().map(t=>t.id), prev=ids.map(id=>structuredClone(S.todos[id]));
+    vt(()=>{ ids.forEach(id=>{ const t=structuredClone(S.todos[id]); t.due=todayKey(); S.todos[id]=t; put("todos/"+id,t,150); }); sub.todos="today"; render(); });
+    toast(`${ids.length} moved to today`,()=>vt(()=>{ prev.forEach(t=>{ S.todos[t.id]=t; put("todos/"+t.id,t,150); }); render(); })); return; }
+}, true);
+/* swipe on phone: right = finish, left = tomorrow (today) / today (backlog, someday, upcoming) */
+let SW=null, SWIPE_BLOCK=0;
+document.addEventListener("touchstart", e=>{ const it=e.target.closest(".titem"); if(!it||e.touches.length>1){ SW=null; return; } const p=e.touches[0]; SW={it,x:p.clientX,y:p.clientY,dx:0,on:false,dead:false}; }, {passive:true});
+document.addEventListener("touchmove", e=>{ if(!SW||SW.dead) return; const p=e.touches[0], dx=p.clientX-SW.x, dy=p.clientY-SW.y;
+  if(!SW.on){ if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){ SW.dead=true; return; } if(Math.abs(dx)>12&&Math.abs(dx)>Math.abs(dy)*1.4){ SW.on=true; SW.it.classList.add("dragging"); } else return; }
+  e.preventDefault(); SW.dx=dx; const b=$(".tbody",SW.it); b.style.transform=`translateX(${dx>0?Math.min(dx,140):Math.max(dx,-140)}px)`;
+  SW.it.classList.toggle("sw-right",dx>0); SW.it.classList.toggle("sw-left",dx<0); SW.it.classList.toggle("sw-go",Math.abs(dx)>80);
+}, {passive:false});
+document.addEventListener("touchend", ()=>{ if(!SW) return; const {it,dx,on}=SW; SW=null; if(!on) return; SWIPE_BLOCK=Date.now()+350;
+  const b=$(".tbody",it); it.classList.remove("dragging"); b.style.transform="";
+  setTimeout(()=>it.classList.remove("sw-right","sw-left","sw-go"),250);
+  const id=it.dataset.tid, t=S.todos[id]; if(!t) return;
+  if(dx>80) tickTodo(id,$(".tcheck",it));
+  else if(dx<-80 && !t.done) moveTodo(id, t.due===todayKey()?"tomorrow":"today");
+}, {passive:true});
 
 /* ================= SCHEDULE ================= */
 const SC = { date: todayKey() };
