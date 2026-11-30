@@ -604,47 +604,93 @@ function upNext(){
     ${open.length?`<div class="list">${open.slice(0,3).map(blockRow).join("")}</div>${open.length>3?`<span class="tiny muted">+${open.length-3} more today</span>`:""}`:`<p class="empty">${bl.length?"Everything planned for today is done.":"Nothing planned for the rest of today."}</p>`}
     ${tm?`<span class="tiny muted">Tomorrow: ${tm} planned</span>`:""}</section>`;
 }
-views.today = { html(){
-  const k=todayKey(), d=day(k), g=settings().goals, ft=foodTotals(k);
-  const hr=new Date().getHours(), greet=hr<5?"Late night":hr<12?"Good morning":hr<17?"Good afternoon":"Good evening";
+const minsBetween = (a,b) => { const [h1,m1]=a.split(":").map(Number), [h2,m2]=b.split(":").map(Number); return (h2*60+m2)-(h1*60+m1); };
+const inMins = m => m<=0?"now":m<60?`in ${m} min`:`in ${Math.floor(m/60)} h${m%60?` ${m%60} min`:""}`;
+function nowNext(k){
+  const now=nowHM(), bl=blocksOn(k).filter(b=>!b.done&&b.start);
+  const cur=bl.find(b=>b.start<=now&&b.end&&b.end>now), next=bl.find(b=>b.start>now), a=fActive();
+  const line=(lab,b,extra)=>`<div class="nn-item"><span class="eyebrow">${lab}</span><strong>${esc(b.title)}</strong><span class="small nn-sub">${esc(fmtTime(b.start))}${b.end?` – ${esc(fmtTime(b.end))}`:""}${extra?` · ${extra}`:""}</span></div>`;
+  const focusBit=a?`<button class="btn sm" data-go="focus">${a.phase==="break"?"On a break":a.pausedAt?"Focus paused":"Focusing"} · <span id="fcard-time">${a.mode==="stopwatch"?mmss(fElapsed(a)):mmss(fRemain(a))}</span></button>`
+    :`<button class="btn sm" data-fstart>▶ Focus ${fset().len} min</button>`;
+  const gap=next&&!cur?minsBetween(now,next.start):null;
+  return `<section class="card night nn"><div class="nn-row">
+    ${cur?line("Now",cur,`ends ${inMins(minsBetween(now,cur.end))}`):`<div class="nn-item"><span class="eyebrow">Now</span><strong>${a&&a.phase==="focus"?esc(a.label||"Focus session"):"Free time"}</strong><span class="small nn-sub">${gap!=null?`${inMins(gap).replace("in ","")} until your next thing`:"Nothing else planned today"}</span></div>`}
+    ${next?line("Next",next,inMins(minsBetween(now,next.start))):`<div class="nn-item"><span class="eyebrow">Next</span><strong>Nothing scheduled</strong><span class="small nn-sub">Add a block or a meeting</span></div>`}
+    <div class="nn-act">${focusBit}<button class="btn ghost sm" data-act="blk">+ Add</button></div></div></section>`;
+}
+function topTasks(k){
   const open=Object.values(S.todos).filter(t=>!t.done);
-  const urgent=open.filter(t=>t.priority==="urgent").sort((a,b2)=>(a.due||"9").localeCompare(b2.due||"9"));
-  const due=open.filter(t=>t.priority!=="urgent"&&t.due&&t.due<=k).sort((a,b2)=>prioRank(a.priority)-prioRank(b2.priority)||(a.due).localeCompare(b2.due));
+  const urgent=open.filter(t=>t.priority==="urgent").sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"));
+  const due=open.filter(t=>t.priority!=="urgent"&&t.due&&t.due<=k).sort((a,b)=>prioRank(a.priority)-prioRank(b.priority)||a.due.localeCompare(b.due)||(a.time||"99").localeCompare(b.time||"99"));
+  return [...urgent,...due];
+}
+function morningCard(k){
+  const d=day(k), hr=new Date().getHours(), ckDone=d.sleep&&d.mood, plan=d.plan;
+  if(hr>=12 || (ckDone && (plan||!SAMPLE))) return "";
+  return `<section class="card sky span-all"><div class="card-h"><h2>Good start</h2><span class="tiny muted">Shows until you've done it</span></div>
+    ${ckDone?"":`<div class="stack" style="gap:6px"><span class="eyebrow">Sleep last night</span><div class="chips">${[4,5,6,7,8,9,10].map(h=>`<button class="chip" data-sleep="${h}" aria-pressed="${num(d.sleep)===h}">${h}h</button>`).join("")}</div></div>
+    <div class="stack" style="gap:6px"><span class="eyebrow">Mood</span><div class="moods">${MOODS.map(([v,e,l])=>`<button data-mood="${v}" aria-pressed="${String(d.mood)===v}" aria-label="${l}"><span>${e}</span><small>${l}</small></button>`).join("")}</div></div>`}
+    ${SAMPLE&&!plan?`<div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><span class="small">Get your top 3 for today from your tasks, meetings and habits.</span><button class="btn sm" id="plan-btn">Plan my day</button></div>`:""}</section>`;
+}
+function eveningCard(k){
+  const d=day(k), hr=new Date().getHours(); if(hr<19) return "";
+  const jw=words(jText(k)), rv=d.review;
+  if(rv && jw) return "";
+  return `<section class="card butter span-all"><div class="card-h"><h2>Wind down</h2><span class="tiny muted">Evening</span></div>
+    <div class="row between"><span class="small">${rv?"Day reviewed ✓":"How did today go? A 1-minute review."}</span><button class="btn sm" data-act="review">${rv?"Edit review":"Review my day"}</button></div>
+    <div class="row between" style="border-top:1px solid var(--line);padding-top:12px"><span class="small">${jw?`Journal: ${jw} words today ✓`:"Nothing in today's journal yet."}</span><button class="btn ghost sm" data-go="journal">${jw?"Open journal":"Write today's journal"}</button></div></section>`;
+}
+function doneLine(k){
+  const d=day(k), bits=[];
+  if(d.sleep||d.mood) bits.push(`<button class="mini-b" data-ckedit>${d.sleep?`Slept ${num(d.sleep)}h`:""}${d.sleep&&d.mood?" · ":""}${d.mood?MOODS[Math.max(1,Math.min(5,num(d.mood)))-1][1]:""}</button>`);
+  if(d.plan) bits.push(`<details class="mini-d"><summary class="mini-b">Today's plan</summary><div class="plan small">${esc(d.plan.text)}</div></details>`);
+  if(d.review) bits.push(`<button class="mini-b" data-act="review">Reviewed ✓</button>`);
+  return bits.length?`<div class="mini">${bits.join("")}</div>`:"";
+}
+function scoreMini(k){
+  const sc=dayScore(k)||{score:0,v:{}}, y=dayScore(addDays(k,-1));
+  const low=Object.keys(SCORE_W).filter(p=>(sc.v[p]||0)<0.5).map(p=>SCORE_LABEL[p]).slice(0,3);
+  return `<section class="card"><div class="card-h"><h2>Life score</h2><button class="link" data-go="week">Weekly report</button></div>
+    <div class="row" style="flex-wrap:nowrap;gap:14px;align-items:center">${ring(sc.score, String(sc.score), "of 100", 96, scoreColor(sc.score))}
+    <div class="stack" style="gap:4px;min-width:0"><span class="small">${y?`Yesterday ${y.score}`:"Builds as you log your day."}</span>${low.length?`<span class="tiny muted">Room to grow: ${esc(low.join(", "))}</span>`:`<span class="tiny muted">Strong day so far.</span>`}</div></div></section>`;
+}
+views.today = { html(){
+  const k=todayKey(), d=day(k), g=settings().goals, fs=fset();
+  const hr=new Date().getHours(), greet=hr<5?"Late night":hr<12?"Good morning":hr<17?"Good afternoon":"Good evening";
+  const tasks=topTasks(k), top=tasks.slice(0,3), more=tasks.slice(3);
   const doneToday=Object.values(S.todos).filter(isDoneToday);
-  const gymToday=(d.gym||[]);
-  const tile=(label,v,unit,pct,cls,act)=>`<button class="tile" data-act="${act}"><span class="eyebrow">${label}</span><span class="v">${v}<small> ${unit}</small></span>${pct==null?"":`<div class="bar ${cls||""}"><i style="width:${Math.max(0,Math.min(100,pct))}%"></i></div>`}</button>`;
-  const hs=settings().habits, hDone=hs.filter(h=>habitDone(k,h.id)).length;
-  const stat=(n,unit,label,act,pct,go)=>`<button ${go?`data-go="${go}"`:`data-act="${act}"`}><span class="n">${n}${unit?`<small> ${unit}</small>`:""}</span><span class="l">${label}</span>${pct==null?`<span class="bar ghostbar"></span>`:`<span class="bar ${pct>100&&act==="meal"?"over":""}"><i style="width:${Math.max(0,Math.min(100,pct))}%"></i></span>`}</button>`;
-  return `<div class="head static"><span class="eyebrow">${esc(new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"}))}</span><div class="row between" style="flex-wrap:nowrap;align-items:flex-end"><h1 class="hello">${greet}, ${esc(firstName())}</h1><button class="icon-btn phone-only" data-act="settings" aria-label="Settings">⚙</button></div></div>
+  const now=nowHM(), meetings=blocksOn(k).filter(b=>!b.done&&(b.type==="Meeting"||b.source==="gcal")&&(!b.end||b.end>now)).length;
+  const fsess=sessionsOn(k).length, hs=settings().habits, hDone=hs.filter(h=>habitDone(k,h.id)).length;
+  const summary=[`${meetings} ${meetings===1?"meeting":"meetings"} left`, `${tasks.length} ${tasks.length===1?"task":"tasks"} due`, `${fsess} of ${fs.goal} focus`].join(" · ");
+  const stat=(n,unit,label,attr,pct)=>`<button ${attr}><span class="n">${n}${unit?`<small> ${unit}</small>`:""}</span><span class="l">${label}</span><span class="bar"><i style="width:${Math.max(0,Math.min(100,pct||0))}%"></i></span></button>`;
+  const bl=blocksOn(k);
+  return `<div class="head static"><span class="eyebrow">${esc(new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"}))}</span><div class="row between" style="flex-wrap:nowrap;align-items:flex-end"><h1 class="hello">${greet}, ${esc(firstName())}</h1><button class="icon-btn phone-only" data-act="settings" aria-label="Settings">⚙</button></div><span class="small muted">${summary}</span></div>
   ${cmdBar()}
-  <div class="hero">
-    ${stat(n0(num(d.steps)),"","Steps · goal "+n0(g.steps),"steps",g.steps?num(d.steps)/g.steps*100:0)}
-    ${stat(num(d.water),"/ "+g.water,"Glasses of water","water",num(d.water)/(g.water||8)*100)}
-    ${stat(n0(ft.kcal),"/ "+n0(g.kcal),"Calories","meal",g.kcal?ft.kcal/g.kcal*100:0)}
-    ${stat(n0(ft.protein),"g","Protein · goal "+n0(g.protein)+" g","meal",g.protein?ft.protein/g.protein*100:0)}
-    ${stat(d.weight?num(d.weight):"–",d.weight?"kg":"","Body weight","weight",null)}
-    ${stat(hDone,"/ "+hs.length,"Habits done","",hs.length?hDone/hs.length*100:0,"habits")}
+  ${nowNext(k)}
+  <div class="hero hero4">
+    ${stat(n0(num(d.steps)),"","Steps · goal "+n0(g.steps),'data-act="steps"',g.steps?num(d.steps)/g.steps*100:0)}
+    ${stat(num(d.water),"/ "+g.water,"Water · tap to add",'data-act="water"',num(d.water)/(g.water||8)*100)}
+    ${stat(fsess,"/ "+fs.goal,"Focus · "+fmtMins(focusMinsOn(k)),'data-go="focus"',fsess/fs.goal*100)}
+    ${stat(hDone,"/ "+hs.length,"Habits done",'data-go="habits"',hs.length?hDone/hs.length*100:0)}
   </div>
-  ${urgent.length?`<section class="card" style="border-color:var(--bad)"><div class="card-h"><h2 style="color:var(--bad)">Urgent</h2><span class="small muted">${urgent.length} open</span></div><div class="list">${urgent.map(t=>todoRow(t)).join("")}</div></section>`:""}
-  <div class="grid g3">
-  ${scoreCard(k)}
-  ${upNext()}
-  ${checkinCard(k)}
-  ${planCard(k)}
-  ${focusCard()}
+  ${doneLine(k)}
+  <div class="grid g3 tgrid">
+  ${morningCard(k)}
+  ${eveningCard(k)}
+  <section class="card"><div class="card-h"><h2>Top ${Math.min(3,tasks.length)||3} for today</h2><button class="btn sm" data-act="newtodo">+ Task</button></div>
+    ${top.length?`<div class="list">${top.map(t=>todoRow(t)).join("")}</div>`:`<p class="empty">Nothing urgent or due. Nice.</p>`}
+    ${more.length?`<details class="more"><summary>+ ${more.length} more due</summary><div class="list">${more.map(t=>todoRow(t)).join("")}</div></details>`:""}
+    ${doneToday.length?`<span class="tiny muted">${doneToday.length} done today ✓</span>`:""}</section>
+  <section class="card"><div class="card-h"><h2>Today's timeline</h2><div class="row"><button class="link" data-go="schedule" data-scd="${k}">Schedule</button></div></div>
+    ${bl.length?`<div class="list">${bl.map(blockRow).join("")}</div>`:`<p class="empty">Nothing planned yet. Add a block, sync your calendar, or start a focus session.</p>`}</section>
   <section class="card mint"><div class="card-h"><h2>Habits</h2><button class="link" data-go="habits">Streaks and edit</button></div>${habitsBlock(k)}</section>
-    <section class="card"><div class="card-h"><h2>Water</h2><span class="tiny muted">1 glass = 250 ml</span></div>${waterBlock(k)}</section>
-    <section class="card"><div class="card-h"><h2>Gym today</h2><button class="btn sm" data-act="gym">+ Log set</button></div>
-      ${gymToday.length?`<div class="list">${gymToday.map(x=>`<div class="item"><div class="grow"><strong>${esc(exName(x.exId))}</strong><div class="small muted">${esc(setsTxt(x.sets))}</div></div></div>`).join("")}</div>`:`<p class="empty">No workout logged yet today.</p>`}</section>
-    <section class="card peach"><div class="card-h"><h2>Money</h2><button class="link" data-go="money">Open Money</button></div>
-      <div class="row between"><div><div class="eyebrow">Spent today</div><div class="big" style="color:var(--spend)">${rs(spentOn(k))}</div></div>
-      <div style="text-align:right"><div class="eyebrow">Spent this month</div><div class="big">${rs(monthStats(monthOf(k)).spent)}</div></div></div>
-      <div class="row"><button class="btn sm" data-act="spend" style="background:var(--spend)">− Spent</button><button class="btn ghost sm" data-act="recv">+ Received</button></div></section>
-    <section class="card butter"><div class="card-h"><h2>To-dos today</h2><button class="btn sm" data-act="newtodo">+ Task</button></div>
-      ${due.length?`<div class="list">${due.map(t=>todoRow(t)).join("")}</div>`:`<p class="empty">Nothing else due today.</p>`}
-      ${doneToday.length?`<div class="group-h">Done today · ${doneToday.length}</div><div class="list">${doneToday.map(t=>todoRow(t)).join("")}</div>`:""}</section>
+  <section class="card peach"><div class="card-h"><h2>Money</h2><button class="link" data-go="money">Open Money</button></div>
+    <div class="row between"><div><div class="eyebrow">Spent today</div><div class="big" style="color:var(--spend)">${rs(spentOn(k))}</div><span class="tiny muted">${rs(monthStats(monthOf(k)).spent)} this month</span></div>
+    <button class="btn sm" data-act="spend" style="background:var(--spend)">− Spent</button></div></section>
+  ${scoreMini(k)}
   </div>`;
 }};
+setInterval(()=>{ if(current==="today" && !$(".scrim") && !/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||"")) render(); }, 60000);
 
 /* ================= FITNESS ================= */
 views.fitness = { html(){
@@ -1552,6 +1598,9 @@ function focusCard(){
     <div class="fdots">${[...Array(Math.max(fs.goal,ss.length))].map((_,i)=>`<i class="fdot ${i<ss.length?"on":""}"></i>`).join("")}</div></section>`;
 }
 
+document.addEventListener("click", e => { const c=e.target.closest("[data-ckedit]"); if(!c) return; e.stopPropagation(); const k=todayKey(), d=day(k);
+  sheet("Morning check-in", `<div class="stack"><span class="eyebrow">Sleep last night</span><div class="chips">${[4,5,6,7,8,9,10].map(h=>`<button class="chip" data-sleep="${h}" aria-pressed="${num(d.sleep)===h}">${h}h</button>`).join("")}</div>
+    <span class="eyebrow">Mood</span><div class="moods">${MOODS.map(([v,e2,l])=>`<button data-mood="${v}" aria-pressed="${String(d.mood)===v}" aria-label="${l}"><span>${e2}</span><small>${l}</small></button>`).join("")}</div><button class="btn full" data-close>Done</button></div>`); }, true);
 function bootError(title, detail){
   $("#app").hidden=true; const l=$("#login"); l.hidden=false;
   l.innerHTML=`<div class="login"><section class="card"><img class="logo" src="/icons/icon-192.png" alt=""><h1>abhiOS</h1><p><strong>${esc(title)}</strong></p><p class="small muted mt0">${esc(detail)}</p><button class="btn ghost sm" onclick="location.reload()">Try again</button></section></div>`;
