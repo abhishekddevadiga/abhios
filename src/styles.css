@@ -482,3 +482,28 @@ details.tf-d[open]>summary{margin-bottom:10px}
 .glass.bottle::after{display:none}
 .glass.bottle svg{width:100%;height:100%;display:block;fill:transparent;stroke:var(--water);stroke-width:2;stroke-linejoin:round;transition:fill .2s}
 .glass.bottle.on svg{fill:var(--water)}
+
+/* water body */
+.wblock{display:grid;grid-template-columns:minmax(96px,128px) 1fr;gap:18px;align-items:center}
+.wbody{width:100%;height:auto;display:block;overflow:visible}
+.wbody .wb-bg{fill:var(--water-soft,#E3F0FA)}
+.wbody .wb-line{fill:none;stroke:var(--water);stroke-width:2;stroke-linejoin:round;opacity:.55}
+.wbody.full .wb-line{opacity:1}
+.wb-water{transition:transform 1.1s cubic-bezier(.3,.9,.3,1)}
+.wb-w1{fill:var(--water);animation:wb-wave 2.6s linear infinite}
+.wb-w2{fill:var(--water);opacity:.45;animation:wb-wave 3.8s linear infinite reverse;transform:translateY(-3px)}
+@keyframes wb-wave{from{transform:translateX(-50px)}to{transform:translateX(0)}}
+.wb-w2{animation-name:wb-wave2}
+@keyframes wb-wave2{from{transform:translate(0,-3px)}to{transform:translate(-50px,-3px)}}
+.wbody.bonus{filter:drop-shadow(0 0 10px color-mix(in srgb,var(--water) 70%,transparent))}
+.wb-spark{fill:var(--warn);animation:wb-tw 1.4s ease-in-out infinite}
+@keyframes wb-tw{50%{opacity:.3;transform:scale(.9)}}
+.wb-side{gap:12px;min-width:0}
+.wb-num{display:flex;align-items:baseline;gap:6px;font-family:var(--f-display)}
+.wb-num strong{font-size:2rem;font-weight:800;line-height:1}
+.wb-num span{color:var(--muted);font-weight:600}
+.wb-num em{font-style:normal;font-size:.75rem;font-weight:700;color:var(--water);background:var(--surface);border-radius:999px;padding:2px 8px}
+.wb-t{font-weight:700;margin-top:4px}
+.glass.bottle.bonus svg{stroke-dasharray:3 2}
+.glass.bottle.bonus.on svg{stroke-dasharray:none;fill:var(--warn);stroke:var(--warn)}
+@media (prefers-reduced-motion:reduce){.wb-water{transition:none}.wb-w1,.wb-w2,.wb-spark{animation:none}}

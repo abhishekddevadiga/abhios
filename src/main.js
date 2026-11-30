@@ -26,7 +26,7 @@ const PRIO_LABEL = {urgent:"Urgent",high:"High",medium:"Medium",low:"Low"};
 const CTYPES = ["Loan","EMI","Owed to someone","Owed to me","Commitment"];
 
 const DEFAULTS = {
-  goals:{water:3, bottleMl:1000, kcal:2200, protein:120, steps:8000, weight:null},
+  goals:{water:4, bottleMl:1000, waterV:2, kcal:2200, protein:120, steps:8000, weight:null},
   tags:[
     {id:"t-food",name:"Food",color:TAG_COLORS[0],limit:null},{id:"t-groc",name:"Groceries",color:TAG_COLORS[6],limit:null},
     {id:"t-travel",name:"Transport",color:TAG_COLORS[1],limit:null},{id:"t-bills",name:"Bills",color:TAG_COLORS[4],limit:null},
@@ -48,7 +48,7 @@ const LS_KEY = "abhios-local-v2";
 const queue = {};
 
 function settings(){ return S.settings; }
-function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; if(!s.schedTypes.includes("Focus")) s.schedTypes=[...s.schedTypes,"Focus"]; if(!(d&&d.goals&&d.goals.bottleMl)){ s.goals.bottleMl=1000; if(!(d&&d.goals&&d.goals.water)||d.goals.water===8) s.goals.water=3; } return s; }
+function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; if(!s.schedTypes.includes("Focus")) s.schedTypes=[...s.schedTypes,"Focus"]; if(!(d&&d.goals&&d.goals.waterV===2)){ s.goals.water=4; s.goals.waterV=2; if(!(d&&d.goals&&d.goals.bottleMl)) s.goals.bottleMl=1000; } return s; }
 const bml=()=>num(settings().goals.bottleMl)||1000;
 const litres=n=>(n*bml()/1000).toFixed(2).replace(/\.?0+$/,"")+" L";
 const bottleTxt=()=>`1 bottle = ${bml()>=1000?litres(1):bml()+" ml"}`;
@@ -214,6 +214,7 @@ function render(){
   let s0,s1,st=a?a.scrollTop:0; try{ s0=a.selectionStart; s1=a.selectionEnd; }catch(e){}
   try { $("#view").innerHTML = views[current].html(); views[current].after && views[current].after(); }
   catch(e){ console.error(e); }
+  try{ animateBodies(); }catch(e){}
   if (id){ const el=document.getElementById(id); if(el){ el.focus(); try{ if(s0!=null) el.setSelectionRange(s0,s1); }catch(e){} el.scrollTop=st; } }
 }
 function header(title, eyebrow, segs, active, extra=""){
@@ -397,14 +398,14 @@ function stepsSheet(){
 function goalsSheet(){
   const g=settings().goals;
   sheet("Fitness goals", `<form class="form" id="gf">
-    <label class="f">Water (bottles a day)<input type="number" id="g-water" value="${esc(g.water)}"></label>
+    <label class="f">Water: bottles for a full body (one more is a bonus)<input type="number" id="g-water" value="${esc(g.water)}"></label>
     <label class="f">Bottle size (ml)<input type="number" id="g-bml" step="50" value="${esc(g.bottleMl||1000)}"></label>
     <label class="f">Steps<input type="number" id="g-steps" value="${esc(g.steps)}"></label>
     <label class="f">Calories (kcal)<input type="number" id="g-kcal" value="${esc(g.kcal)}"></label>
     <label class="f">Protein (g)<input type="number" id="g-pro" value="${esc(g.protein)}"></label>
     <label class="f full">Target weight (kg, optional)<input type="number" step="0.1" id="g-w" value="${g.weight?esc(g.weight):""}"></label>
     <button class="btn full">Save goals</button></form>`, (root,close)=>{
-    $("#gf",root).onsubmit=e=>{ e.preventDefault(); S.settings.goals={water:Math.max(1,Math.round(num($("#g-water",root).value))||3),bottleMl:Math.max(100,Math.round(num($("#g-bml",root).value))||1000),steps:Math.round(num($("#g-steps",root).value))||0,kcal:num($("#g-kcal",root).value)||0,protein:num($("#g-pro",root).value)||0,weight:num($("#g-w",root).value)||null}; saveSettings(); close(); toast("Goals saved"); };
+    $("#gf",root).onsubmit=e=>{ e.preventDefault(); S.settings.goals={waterV:2,water:Math.max(1,Math.round(num($("#g-water",root).value))||4),bottleMl:Math.max(100,Math.round(num($("#g-bml",root).value))||1000),steps:Math.round(num($("#g-steps",root).value))||0,kcal:num($("#g-kcal",root).value)||0,protein:num($("#g-pro",root).value)||0,weight:num($("#g-w",root).value)||null}; saveSettings(); close(); toast("Goals saved"); };
   });
 }
 function exerciseSheet(exId){
@@ -571,12 +572,41 @@ function ring(pct, value, label, size=148, color){
     ${p>0?`<circle class="val" cx="70" cy="70" r="${r}" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 70 70)" ${color?`style="stroke:${color}"`:""}/>`:""}
     <text class="rv" x="70" y="74" text-anchor="middle">${esc(value)}</text><text class="rl" x="70" y="92" text-anchor="middle">${esc(label)}</text></svg>`;
 }
+const WB_LAST = {};
+const BODY_PATH = "M42 36h16l3 6q14 2 18 12l8 44q1 6-5 6q-4 0-5-5l-8-36v40l4 70q0 7-7 7q-6 0-7-6l-6-58h-6l-6 58q-1 6-7 6q-7 0-7-7l4-70v-40l-8 36q-1 5-5 5q-6 0-5-6l8-44q4-10 18-12z";
+function waterLevelY(w,g){ const f=Math.min(w,g)/g; return Math.round(184 - f*182); }
+function waterStage(w,g){
+  if(w>g) return ["Bonus bottle", "Above and beyond. Your body is full and then some."];
+  if(w===g) return ["Fully hydrated", "Your whole body is full. One more is a bonus."];
+  if(w===0) return ["Running dry", `Start with a bottle. ${g} fill you up.`];
+  const left=g-w; return [w/g>=.5?(left===1?"Almost there":"Half way up"):"Filling up", `${left} more bottle${left===1?"":"s"} to a full body.`];
+}
+function bodySvg(k,w,g){
+  const to=waterLevelY(w,g), from=WB_LAST[k]!=null?WB_LAST[k]:184, id="wb-"+k;
+  const wave="M0 0q12.5-6 25 0t25 0t25 0t25 0t25 0t25 0t25 0t25 0V220H0z";
+  return `<svg class="wbody ${w>g?"bonus":""} ${w>=g?"full":""}" viewBox="0 0 100 190" role="img" aria-label="Body ${Math.round(Math.min(w,g)/g*100)}% full of water">
+    <defs><clipPath id="${id}"><circle cx="50" cy="19" r="14"/><path d="${BODY_PATH}"/></clipPath></defs>
+    <g clip-path="url(#${id})"><rect width="100" height="190" class="wb-bg"/>
+      <g class="wb-water" data-k="${k}" data-to="${to}" style="transform:translateY(${from}px)">
+        <path class="wb-w2" d="${wave}"/><path class="wb-w1" d="${wave}"/></g></g>
+    <circle cx="50" cy="19" r="14" class="wb-line"/><path d="${BODY_PATH}" class="wb-line"/>
+    ${w>g?`<g class="wb-spark"><path d="M84 14l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/><path d="M14 40l1.5 3.5 3.5 1.5-3.5 1.5-1.5 3.5-1.5-3.5-3.5-1.5 3.5-1.5z"/></g>`:""}
+  </svg>`;
+}
+function animateBodies(){
+  $$(".wb-water").forEach(el=>{ const k=el.dataset.k, to=+el.dataset.to; WB_LAST[k]=to; requestAnimationFrame(()=>requestAnimationFrame(()=>{ el.style.transform=`translateY(${to}px)`; })); });
+}
 function waterBlock(k){
-  const w=num(day(k).water), g=settings().goals.water||3; let h="";
-  for(let i=0;i<Math.max(g,w);i++) h+=`<button class="glass bottle ${i<w?"on":""}" data-glass="${i}" aria-label="Bottle ${i+1}${i<w?", drunk":""}"><svg viewBox="0 0 24 40" aria-hidden="true"><rect x="9" y="1" width="6" height="4" rx="1"/><path d="M9 5h6v3l3 4v24a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V12l3-4z"/></svg></button>`;
-  return `<div class="row between" style="flex-wrap:nowrap;gap:16px">${ring(w/g*100, `${w}/${g}`, w===1?"bottle":"bottles", 132, "var(--water)")}
-    <div class="stack" style="align-items:flex-end;gap:10px"><span class="small muted">${Math.max(0,g-w)?`${g-w} to go`:"Goal reached"} · ${litres(w)}</span><div class="row"><button class="btn ghost sm" data-water="-1" aria-label="Remove a bottle">−1</button><button class="btn sm" data-water="1" style="background:var(--water)">+1 bottle</button></div></div></div>
-  <div class="glasses" data-day="${k}">${h}</div>`;
+  const w=num(day(k).water), g=settings().goals.water||4, slots=Math.max(g+1,w); let h="";
+  for(let i=0;i<slots;i++) h+=`<button class="glass bottle ${i<w?"on":""} ${i>=g?"bonus":""}" data-glass="${i}" aria-label="Bottle ${i+1}${i>=g?" (bonus)":""}${i<w?", drunk":""}"><svg viewBox="0 0 24 40" aria-hidden="true"><rect x="9" y="1" width="6" height="4" rx="1"/><path d="M9 5h6v3l3 4v24a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V12l3-4z"/></svg></button>`;
+  const [t1,t2]=waterStage(w,g);
+  return `<div class="wblock">${bodySvg(k,w,g)}
+    <div class="stack wb-side">
+      <div><div class="wb-num"><strong>${w}</strong><span>/ ${g}</span>${w>g?`<em>+bonus</em>`:""}</div><div class="wb-t">${t1}</div><div class="small muted">${t2}</div></div>
+      <div class="glasses" data-day="${k}">${h}</div>
+      <div class="row" style="flex-wrap:nowrap"><button class="btn ghost sm" data-water="-1" aria-label="Remove a bottle">−1</button><button class="btn sm grow" data-water="1" style="background:var(--water)">+1 bottle</button></div>
+      <span class="tiny muted">${litres(w)} today · ${bottleTxt()}</span>
+    </div></div>`;
 }
 document.addEventListener("click", e => {
   const g=e.target.closest("[data-glass]"); if(g){ const k=g.parentElement.dataset.day, i=+g.dataset.glass; mutDay(k,d=>d.water=num(d.water)===i+1?i:i+1); return; }
@@ -688,6 +718,7 @@ views.today = { html(){
     ${top.length?`<div class="list">${top.map(t=>todoRow(t)).join("")}</div>`:`<p class="empty">Nothing urgent or due. Nice.</p>`}
     ${more.length?`<details class="more"><summary>+ ${more.length} more due</summary><div class="list">${more.map(t=>todoRow(t)).join("")}</div></details>`:""}
     ${doneToday.length?`<span class="tiny muted">${doneToday.length} done today ✓</span>`:""}</section>
+  <section class="card sky"><div class="card-h"><h2>Water</h2><button class="link" data-go="fitness">Fitness</button></div>${waterBlock(k)}</section>
   <section class="card"><div class="card-h"><h2>Today's timeline</h2><div class="row"><button class="link" data-go="schedule" data-scd="${k}">Schedule</button></div></div>
     ${bl.length?`<div class="list">${bl.map(blockRow).join("")}</div>`:`<p class="empty">Nothing planned yet. Add a block, sync your calendar, or start a focus session.</p>`}</section>
   <section class="card mint"><div class="card-h"><h2>Habits</h2><button class="link" data-go="habits">Streaks and edit</button></div>${habitsBlock(k)}</section>
@@ -715,7 +746,7 @@ views.fitness = { html(){
         ${row("Weight",d.weight?num(d.weight):"–","",d.weight?"kg"+(g.weight?` · target ${g.weight} kg`:""):"not logged","","weight")}
         ${row("Gym",(d.gym||[]).length,"",(d.gym||[]).length===1?"exercise":"exercises","","gym")}
       </div></section>
-      <section class="card"><div class="card-h"><h2>Water</h2><span class="tiny muted">${bottleTxt()}</span></div>${waterBlock(k)}</section>
+      <section class="card"><div class="card-h"><h2>Water</h2></div>${waterBlock(k)}</section>
       <section class="card span2"><div class="card-h"><h2>Last 7 days</h2></div><div class="scroll-x"><table class="plain"><thead><tr><th>Day</th><th class="r">kcal</th><th class="r">Protein</th><th class="r">Water</th><th class="r">Steps</th><th class="r">Gym</th><th class="r">kg</th></tr></thead><tbody>
       ${[0,1,2,3,4,5,6].map(i=>{ const dk=addDays(k,-i), dd=day(dk), f=foodTotals(dk); return `<tr><td>${esc(i?fmtDay(dk):"Today")}</td><td class="r">${f.kcal?n0(f.kcal):"–"}</td><td class="r">${f.protein?n0(f.protein)+" g":"–"}</td><td class="r">${num(dd.water)||"–"}</td><td class="r">${dd.steps?n0(dd.steps):"–"}</td><td class="r">${(dd.gym||[]).length?"✓ "+(dd.gym||[]).length:"–"}</td><td class="r">${dd.weight||"–"}</td></tr>`; }).join("")}
       </tbody></table></div></section></div>`;
