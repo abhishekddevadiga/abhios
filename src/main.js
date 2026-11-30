@@ -26,7 +26,7 @@ const PRIO_LABEL = {urgent:"Urgent",high:"High",medium:"Medium",low:"Low"};
 const CTYPES = ["Loan","EMI","Owed to someone","Owed to me","Commitment"];
 
 const DEFAULTS = {
-  goals:{water:8, kcal:2200, protein:120, steps:8000, weight:null},
+  goals:{water:3, bottleMl:1000, kcal:2200, protein:120, steps:8000, weight:null},
   tags:[
     {id:"t-food",name:"Food",color:TAG_COLORS[0],limit:null},{id:"t-groc",name:"Groceries",color:TAG_COLORS[6],limit:null},
     {id:"t-travel",name:"Transport",color:TAG_COLORS[1],limit:null},{id:"t-bills",name:"Bills",color:TAG_COLORS[4],limit:null},
@@ -48,7 +48,10 @@ const LS_KEY = "abhios-local-v2";
 const queue = {};
 
 function settings(){ return S.settings; }
-function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; if(!s.schedTypes.includes("Focus")) s.schedTypes=[...s.schedTypes,"Focus"]; return s; }
+function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; if(!s.schedTypes.includes("Focus")) s.schedTypes=[...s.schedTypes,"Focus"]; if(!(d&&d.goals&&d.goals.bottleMl)){ s.goals.bottleMl=1000; if(!(d&&d.goals&&d.goals.water)||d.goals.water===8) s.goals.water=3; } return s; }
+const bml=()=>num(settings().goals.bottleMl)||1000;
+const litres=n=>(n*bml()/1000).toFixed(2).replace(/\.?0+$/,"")+" L";
+const bottleTxt=()=>`1 bottle = ${bml()>=1000?litres(1):bml()+" ml"}`;
 function saveSettings(){ put("settings/main", S.settings, 300); render(); }
 
 function day(k){ return S.days[k] || {date:k}; }
@@ -292,7 +295,7 @@ $("#fab").onclick = () => sheet("Log something", `<div class="qa">
   <button data-q="habits">${ICONS.todo}Habits</button><button data-q="journal">${ICONS.book}Journal</button><button data-q="week">${ICONS.cal}Weekly report</button></div>`, (root, close) => {
   root.onclick = e => { const b=e.target.closest("[data-q]"); if(!b) return; close();
     const q=b.dataset.q;
-    if(q==="water"){ mutDay(todayKey(), d=>d.water=num(d.water)+1); toast("Water +1"); }
+    if(q==="water"){ mutDay(todayKey(), d=>d.water=num(d.water)+1); toast("+1 bottle of water"); }
     if(q==="meal") mealSheet(todayKey());
     if(q==="gym") gymSheet(todayKey());
     if(q==="spend") moneySheet(null,"expense");
@@ -394,13 +397,14 @@ function stepsSheet(){
 function goalsSheet(){
   const g=settings().goals;
   sheet("Fitness goals", `<form class="form" id="gf">
-    <label class="f">Water (glasses of 250 ml)<input type="number" id="g-water" value="${esc(g.water)}"></label>
+    <label class="f">Water (bottles a day)<input type="number" id="g-water" value="${esc(g.water)}"></label>
+    <label class="f">Bottle size (ml)<input type="number" id="g-bml" step="50" value="${esc(g.bottleMl||1000)}"></label>
     <label class="f">Steps<input type="number" id="g-steps" value="${esc(g.steps)}"></label>
     <label class="f">Calories (kcal)<input type="number" id="g-kcal" value="${esc(g.kcal)}"></label>
     <label class="f">Protein (g)<input type="number" id="g-pro" value="${esc(g.protein)}"></label>
     <label class="f full">Target weight (kg, optional)<input type="number" step="0.1" id="g-w" value="${g.weight?esc(g.weight):""}"></label>
     <button class="btn full">Save goals</button></form>`, (root,close)=>{
-    $("#gf",root).onsubmit=e=>{ e.preventDefault(); S.settings.goals={water:Math.max(1,Math.round(num($("#g-water",root).value))||8),steps:Math.round(num($("#g-steps",root).value))||0,kcal:num($("#g-kcal",root).value)||0,protein:num($("#g-pro",root).value)||0,weight:num($("#g-w",root).value)||null}; saveSettings(); close(); toast("Goals saved"); };
+    $("#gf",root).onsubmit=e=>{ e.preventDefault(); S.settings.goals={water:Math.max(1,Math.round(num($("#g-water",root).value))||3),bottleMl:Math.max(100,Math.round(num($("#g-bml",root).value))||1000),steps:Math.round(num($("#g-steps",root).value))||0,kcal:num($("#g-kcal",root).value)||0,protein:num($("#g-pro",root).value)||0,weight:num($("#g-w",root).value)||null}; saveSettings(); close(); toast("Goals saved"); };
   });
 }
 function exerciseSheet(exId){
@@ -568,10 +572,10 @@ function ring(pct, value, label, size=148, color){
     <text class="rv" x="70" y="74" text-anchor="middle">${esc(value)}</text><text class="rl" x="70" y="92" text-anchor="middle">${esc(label)}</text></svg>`;
 }
 function waterBlock(k){
-  const w=num(day(k).water), g=settings().goals.water||8; let h="";
-  for(let i=0;i<Math.max(g,w);i++) h+=`<button class="glass ${i<w?"on":""}" data-glass="${i}" aria-label="Glass ${i+1}${i<w?", drunk":""}"></button>`;
-  return `<div class="row between" style="flex-wrap:nowrap;gap:16px">${ring(w/g*100, `${w}/${g}`, "glasses", 132, "var(--water)")}
-    <div class="stack" style="align-items:flex-end;gap:10px"><span class="small muted">${Math.max(0,g-w)?`${g-w} to go`:"Goal reached"} · ${(w*0.25).toFixed(2).replace(/\.?0+$/,"")} L</span><div class="row"><button class="btn ghost sm" data-water="-1" aria-label="Remove a glass">−1</button><button class="btn sm" data-water="1" style="background:var(--water)">+1 glass</button></div></div></div>
+  const w=num(day(k).water), g=settings().goals.water||3; let h="";
+  for(let i=0;i<Math.max(g,w);i++) h+=`<button class="glass bottle ${i<w?"on":""}" data-glass="${i}" aria-label="Bottle ${i+1}${i<w?", drunk":""}"><svg viewBox="0 0 24 40" aria-hidden="true"><rect x="9" y="1" width="6" height="4" rx="1"/><path d="M9 5h6v3l3 4v24a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V12l3-4z"/></svg></button>`;
+  return `<div class="row between" style="flex-wrap:nowrap;gap:16px">${ring(w/g*100, `${w}/${g}`, w===1?"bottle":"bottles", 132, "var(--water)")}
+    <div class="stack" style="align-items:flex-end;gap:10px"><span class="small muted">${Math.max(0,g-w)?`${g-w} to go`:"Goal reached"} · ${litres(w)}</span><div class="row"><button class="btn ghost sm" data-water="-1" aria-label="Remove a bottle">−1</button><button class="btn sm" data-water="1" style="background:var(--water)">+1 bottle</button></div></div></div>
   <div class="glasses" data-day="${k}">${h}</div>`;
 }
 document.addEventListener("click", e => {
@@ -581,7 +585,7 @@ document.addEventListener("click", e => {
   const [act,arg]=a.dataset.act.split(":");
   ({ meal:()=>mealSheet(todayKey(),arg), gym:()=>gymSheet(todayKey(),arg||undefined), weight:weightSheet, steps:stepsSheet, goals:goalsSheet, ex:()=>exerciseSheet(arg),
      spend:()=>moneySheet(null,"expense"), recv:()=>moneySheet(null,"income"), money:()=>moneySheet(arg), tags:tagsSheet, commit:()=>commitSheet(arg||null),
-     water:()=>{ mutDay(todayKey(),d=>d.water=num(d.water)+1); toast("Water +1"); }, review:reviewSheet, settings:settingsSheet, gsync:()=>syncGcal(true), todo:()=>todoSheet(arg||null), blk:()=>blockSheet(arg||null), newtodo:()=>todoSheet(null,{due:sub.todos==="someday"?null:sub.todos==="upcoming"?addDays(todayKey(),1):todayKey()}), forlists:forListsSheet,
+     water:()=>{ mutDay(todayKey(),d=>d.water=num(d.water)+1); toast("+1 bottle of water"); }, review:reviewSheet, settings:settingsSheet, gsync:()=>syncGcal(true), todo:()=>todoSheet(arg||null), blk:()=>blockSheet(arg||null), newtodo:()=>todoSheet(null,{due:sub.todos==="someday"?null:sub.todos==="upcoming"?addDays(todayKey(),1):todayKey()}), forlists:forListsSheet,
      delmeal:()=>{ const [k,id]=arg.split("|"); const m=(day(k).meals||[]).find(x=>x.id===id); mutDay(k,d=>d.meals=d.meals.filter(x=>x.id!==id)); toast("Removed",()=>mutDay(k,d=>d.meals.push(m))); },
      delgym:()=>{ const [k,id]=arg.split("|"); const g2=(day(k).gym||[]).find(x=>x.id===id); mutDay(k,d=>d.gym=d.gym.filter(x=>x.id!==id)); toast("Removed",()=>mutDay(k,d=>d.gym.push(g2))); },
      csv:exportCsv }[act]||(()=>{}))();
@@ -711,7 +715,7 @@ views.fitness = { html(){
         ${row("Weight",d.weight?num(d.weight):"–","",d.weight?"kg"+(g.weight?` · target ${g.weight} kg`:""):"not logged","","weight")}
         ${row("Gym",(d.gym||[]).length,"",(d.gym||[]).length===1?"exercise":"exercises","","gym")}
       </div></section>
-      <section class="card"><div class="card-h"><h2>Water</h2><span class="tiny muted">1 glass = 250 ml</span></div>${waterBlock(k)}</section>
+      <section class="card"><div class="card-h"><h2>Water</h2><span class="tiny muted">${bottleTxt()}</span></div>${waterBlock(k)}</section>
       <section class="card span2"><div class="card-h"><h2>Last 7 days</h2></div><div class="scroll-x"><table class="plain"><thead><tr><th>Day</th><th class="r">kcal</th><th class="r">Protein</th><th class="r">Water</th><th class="r">Steps</th><th class="r">Gym</th><th class="r">kg</th></tr></thead><tbody>
       ${[0,1,2,3,4,5,6].map(i=>{ const dk=addDays(k,-i), dd=day(dk), f=foodTotals(dk); return `<tr><td>${esc(i?fmtDay(dk):"Today")}</td><td class="r">${f.kcal?n0(f.kcal):"–"}</td><td class="r">${f.protein?n0(f.protein)+" g":"–"}</td><td class="r">${num(dd.water)||"–"}</td><td class="r">${dd.steps?n0(dd.steps):"–"}</td><td class="r">${(dd.gym||[]).length?"✓ "+(dd.gym||[]).length:"–"}</td><td class="r">${dd.weight||"–"}</td></tr>`; }).join("")}
       </tbody></table></div></section></div>`;
@@ -1103,7 +1107,7 @@ function dayContext(k){
 Schedule:\n${bl}
 Open to-dos:\n${open}
 Habits: ${hs.map(h=>`${h.name}${habitDone(k,h.id)?" ✓":""}`).join(", ")||"none"}
-Food: ${n0(ft.kcal)}/${g.kcal} kcal, ${n0(ft.protein)}/${g.protein} g protein. Water ${num(d.water)}/${g.water} glasses. Steps ${n0(num(d.steps))}/${g.steps}. Gym: ${(d.gym||[]).map(x=>exName(x.exId)).join(", ")||"none"}.
+Food: ${n0(ft.kcal)}/${g.kcal} kcal, ${n0(ft.protein)}/${g.protein} g protein. Water ${num(d.water)}/${g.water} bottles (${bml()} ml each). Steps ${n0(num(d.steps))}/${g.steps}. Gym: ${(d.gym||[]).map(x=>exName(x.exId)).join(", ")||"none"}.
 Sleep: ${d.sleep?d.sleep+" h":"not logged"}. Mood: ${d.mood?MOODS[d.mood-1][2]:"not logged"}. Spent today: ${rs(spentOn(k))}. Life score: ${sc?sc.score:"n/a"}/100.`;
 }
 function planCard(k){
@@ -1188,7 +1192,7 @@ views.week = { html(){
   return header("Weekly report", `${fmtShort(ws)} – ${fmtShort(we)}`, null, null, `<button class="icon-btn" data-go="today">‹ Today</button>`)+`
   <div class="row between"><button class="icon-btn" data-wk="-7" aria-label="Previous week">‹ Prev</button><strong>${ws===weekStart(t)?"This week":esc(fmtShort(ws)+" – "+fmtShort(we))}</strong><button class="icon-btn" data-wk="7" aria-label="Next week" ${ws>=weekStart(t)?"disabled style=\"opacity:.35\"":""}>Next ›</button></div>
   <div class="tiles">${tile("Avg score",st.avgScore||"–")}${tile("Avg sleep",st.sleep?st.sleep.toFixed(1)+"<small> h</small>":"–")}${tile("Avg steps",n0(st.steps))}${tile("Gym days",st.gymDays+"<small> / "+st.days+"</small>")}
-    ${tile("Spent",rs(st.spent)+(st.prevSpent?`<small> ${st.spent>=st.prevSpent?"+":"−"}${Math.abs(Math.round((st.spent/st.prevSpent-1)*100))}%</small>`:""))}${tile("Water / day",st.water.toFixed(1)+"<small> glasses</small>")}${tile("Tasks done",st.tasksDone)}${tile("Focus",fmtMins(st.focusMins)+`<small> · ${st.focusSessions} sessions</small>`)}${tile("Avg mood",st.mood?MOODS[Math.round(st.mood)-1][1]+"<small> "+st.mood.toFixed(1)+"</small>":"–")}</div>
+    ${tile("Spent",rs(st.spent)+(st.prevSpent?`<small> ${st.spent>=st.prevSpent?"+":"−"}${Math.abs(Math.round((st.spent/st.prevSpent-1)*100))}%</small>`:""))}${tile("Water / day",st.water.toFixed(1)+"<small> bottles</small>")}${tile("Tasks done",st.tasksDone)}${tile("Focus",fmtMins(st.focusMins)+`<small> · ${st.focusSessions} sessions</small>`)}${tile("Avg mood",st.mood?MOODS[Math.round(st.mood)-1][1]+"<small> "+st.mood.toFixed(1)+"</small>":"–")}</div>
   <div class="grid">
   <section class="card night span2"><div class="card-h"><h2>Suggestions</h2>${SAMPLE?`<button class="btn sm" id="wk-ai">${notes?"Refresh":"Ask Claude"}</button>`:""}</div>
     ${notes?`<div class="plan">${esc(notes)}</div>`:`<p class="empty">${SAMPLE?"Claude reads this week's numbers and gives you 3 honest, specific suggestions.":"Claude features aren't set up yet."}</p>`}</section>
@@ -1237,7 +1241,7 @@ function liftChart(exId){
 
 /* ================= COMMAND BAR ================= */
 function cmdBar(){
-  return `<form class="cmd" id="cmd" autocomplete="off"><span class="cmd-i">${SAMPLE?"✦":"›"}</span><input type="text" id="cmd-in" placeholder="Type anything: spent 450 dinner UPI · meeting with Ravi tomorrow 3pm · 2 glasses water" aria-label="Quick command"><button class="btn sm">Go</button></form>`;
+  return `<form class="cmd" id="cmd" autocomplete="off"><span class="cmd-i">${SAMPLE?"✦":"›"}</span><input type="text" id="cmd-in" placeholder="Type anything: spent 450 dinner UPI · meeting with Ravi tomorrow 3pm · 1 bottle water" aria-label="Quick command"><button class="btn sm">Go</button></form>`;
 }
 function localParse(txt){
   const s=txt.trim(), l=s.toLowerCase(), n=(l.match(/(\d[\d,]*\.?\d*)/)||[])[1], v=n?num(n.replace(/,/g,"")):0, k=todayKey();
@@ -1245,7 +1249,7 @@ function localParse(txt){
   if(/^(spent|paid|spend)\b/.test(l)&&v) return [{type:"expense",amount:v,note:s.replace(/^(spent|paid|spend)\s*₹?\s*[\d,.]+\s*(rs|rupees)?\s*(on|for)?\s*/i,""),date,mode:/\bcash\b/.test(l)?"Cash":/\bcard\b/.test(l)?"Card":"UPI",tags:[]}];
   if(/^(received|got|income|salary)\b/.test(l)&&v) return [{type:"income",amount:v,note:s.replace(/^\w+\s*₹?\s*[\d,.]+\s*(from)?\s*/i,""),date,mode:"UPI",tags:[]}];
   if(/^focus\b/.test(l)) return [{type:"focus",mins:v||fset().len,label:s.replace(/^focus\s*(\d+\s*(m|min|mins|minutes)?)?\s*(on|for)?\s*/i,"")}];
-  if(/water|glass/.test(l)) return [{type:"water",glasses:v||1,date}];
+  if(/water|glass|bottle/.test(l)) return [{type:"water",glasses:v||1,date}];
   if(/steps?\b/.test(l)&&v) return [{type:"steps",steps:v,date}];
   if(/^(weight|weigh)/.test(l)&&v) return [{type:"weight",kg:v,date}];
   if(/^slept/.test(l)&&v) return [{type:"sleep",hours:v,date}];
@@ -1261,7 +1265,7 @@ Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD
 {"type":"todo","title":"","todoType":"Personal"|"Professional","priority":"urgent"|"high"|"medium"|"low","due":date or null,"time":"" }
 {"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(st.schedTypes)},"done":false}  (meetings, appointments, time blocks; done:true if it already happened)
 {"type":"meal","meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks","name":"","kcal":estimate,"protein":estimate grams,"date":""}
-{"type":"water","glasses":n,"date":""}  (1 glass = 250 ml)
+{"type":"water","glasses":n,"date":""}  (n = number of water bottles; "glasses" is just the field name)
 {"type":"steps","steps":n,"date":""}  (steps to ADD)
 {"type":"weight","kg":n,"date":""}
 {"type":"habit","habit":one of ${JSON.stringify(st.habits.map(h=>h.name))},"date":""}
@@ -1284,7 +1288,7 @@ function describeAction(a){
     case "todo": return `To-do: ${a.title}${a.due?` · due ${dayLabel(a.due)}`:""}${a.time?` ${fmtTime(a.time)}`:""}${a.priority&&a.priority!=="medium"?` · ${PRIO_LABEL[a.priority]||""}`:""}${a.todoType==="Professional"?" · Professional":""}`;
     case "block": return `Schedule: ${a.title} · ${dayLabel(a.date||todayKey())}${a.start?` ${fmtTime(a.start)}`:""}${a.end?`–${fmtTime(a.end)}`:""}`;
     case "meal": return `${a.meal||"Meal"}: ${a.name}${a.kcal?` · ~${n0(num(a.kcal))} kcal`:""}${a.protein?` · ${n0(num(a.protein))} g protein`:""}${d}`;
-    case "water": return `Water +${num(a.glasses)||1} ${num(a.glasses)===1?"glass":"glasses"}${d}`;
+    case "water": return `Water +${num(a.glasses)||1} ${(num(a.glasses)||1)===1?"bottle":"bottles"}${d}`;
     case "steps": return `Steps +${n0(num(a.steps))}${d}`;
     case "weight": return `Weight ${num(a.kg)} kg${d}`;
     case "habit": return `Habit done: ${a.habit}${d}`;

@@ -476,3 +476,9 @@ details.tf-d>summary::after{content:"";width:8px;height:8px;border-right:2px sol
 details.tf-d[open]>summary::after{transform:rotate(225deg)}
 details.tf-d[open]>summary{margin-bottom:10px}
 @media (min-width:760px){details.tf-d>summary{display:none}}
+
+/* water bottles */
+.glass.bottle{width:26px;height:42px;border:0;border-radius:0;background:none;overflow:visible}
+.glass.bottle::after{display:none}
+.glass.bottle svg{width:100%;height:100%;display:block;fill:transparent;stroke:var(--water);stroke-width:2;stroke-linejoin:round;transition:fill .2s}
+.glass.bottle.on svg{fill:var(--water)}
