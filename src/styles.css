@@ -436,7 +436,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{-webkit-tap-highlight-color:transparent}
 a,button,label,summary,select,input,textarea,[data-go],[data-act]{touch-action:manipulation}
 /* iOS zooms into any field under 16px: keep them at 16px on touch screens */
-@media (pointer:coarse){
+@media (pointer:coarse),(hover:none){
   input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px!important}
   .x{min-width:40px;min-height:40px;display:inline-grid;place-items:center}
   button.link{padding:10px 6px;margin:-10px -6px}
@@ -507,3 +507,23 @@ details.tf-d[open]>summary{margin-bottom:10px}
 .glass.bottle.bonus svg{stroke-dasharray:3 2}
 .glass.bottle.bonus.on svg{stroke-dasharray:none;fill:var(--warn);stroke:var(--warn)}
 @media (prefers-reduced-motion:reduce){.wb-water{transition:none}.wb-w1,.wb-w2,.wb-spark{animation:none}}
+
+/* sleep */
+.slform{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.slform .sl-foot{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.card.night .slform input{background:rgba(255,255,255,.08);color:inherit}
+.card.night .slform .f{color:inherit;opacity:.9}
+.schart{width:100%;height:auto;display:block}
+.schart .sc-grid{stroke:var(--line);stroke-width:1}
+.schart .sc-ax{fill:var(--muted);font-size:11px;font-family:var(--f-body)}
+.schart .sc-today{fill:var(--ink);font-weight:700}
+.schart .sc-band{fill:var(--accent);opacity:.07}
+.schart .sc-bar{cursor:pointer}
+.schart .sc-bar rect{fill:var(--accent)}
+.schart .sc-bar.ok rect{fill:#6E9BC9}
+.schart .sc-bar.short rect{fill:var(--spend)}
+.schart .sc-bar.est rect{opacity:.45}
+.schart .sc-lab{fill:var(--ink);font-size:12px;font-weight:700;font-family:var(--f-body)}
+.schart .sc-dot{fill:var(--accent)}
+.sc-key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--accent)}
+.sc-key.ok{background:#6E9BC9}.sc-key.short{background:var(--spend)}
