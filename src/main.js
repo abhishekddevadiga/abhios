@@ -1355,4 +1355,9 @@ setInterval(()=>{
   if(MCP && settings().gcalOn && GC.state!=="busy" && GC.at && Date.now()-GC.at>30*60000 && document.visibilityState==="visible") syncGcal(false);
   const ae=document.activeElement; if((current==="today"||current==="schedule") && !(ae && $("#view").contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) && !$(".scrim")) render();
 },60000);
-init();
+function bootError(title, detail){
+  $("#app").hidden=true; const l=$("#login"); l.hidden=false;
+  l.innerHTML=`<div class="login"><section class="card"><img class="logo" src="/icons/icon-192.png" alt=""><h1>abhiOS</h1><p><strong>${esc(title)}</strong></p><p class="small muted mt0">${esc(detail)}</p><button class="btn ghost sm" onclick="location.reload()">Try again</button></section></div>`;
+}
+if(P.configMissing.length) bootError("Setup isn't finished", "Missing in Vercel environment variables: "+P.configMissing.join(", ")+". Add them, then redeploy.");
+else init().catch(e=>{ console.error(e); bootError("Couldn't start", (e&&e.message)||String(e)); });

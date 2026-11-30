@@ -4,7 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
 const ANON = import.meta.env.VITE_SUPABASE_ANON_KEY;
-export const sb = createClient(URL_, ANON, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+export const configMissing = [!URL_ && "VITE_SUPABASE_URL", !ANON && "VITE_SUPABASE_ANON_KEY"].filter(Boolean);
+export const sb = createClient(URL_ || "https://missing.supabase.co", ANON || "missing", { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 
 export async function getSession() { const { data } = await sb.auth.getSession(); return data.session; }
 export async function signInWithGoogle() {
