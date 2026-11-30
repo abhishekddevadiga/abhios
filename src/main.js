@@ -172,9 +172,11 @@ function toast(msg, undo){
 /* ================= sheet ================= */
 function sheet(title, html, mount){
   const scrim=document.createElement("div"); scrim.className="scrim";
-  scrim.innerHTML=`<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-h"><h2>${esc(title)}</h2><button class="x" data-close aria-label="Close">×</button></div>${html}</div>`;
+  scrim.innerHTML=`<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-grab" aria-hidden="true"></div><div class="sheet-h"><h2>${esc(title)}</h2><button class="x" data-close aria-label="Close">×</button></div>${html}</div>`;
   document.body.append(scrim);
-  const close=()=>{ scrim.remove(); document.removeEventListener("keydown",onKey); };
+  document.documentElement.classList.add("locked");
+  let closed=false;
+  const close=()=>{ if(closed) return; closed=true; document.removeEventListener("keydown",onKey); const done=()=>{ scrim.remove(); if(!$(".scrim")) document.documentElement.classList.remove("locked"); }; if(matchMedia("(prefers-reduced-motion:reduce)").matches) return done(); scrim.classList.add("out"); setTimeout(done,170); };
   const onKey=e=>{ if(e.key==="Escape") close(); };
   document.addEventListener("keydown",onKey);
   scrim.addEventListener("click",e=>{ if(e.target===scrim || e.target.closest("[data-close]")) close(); });
@@ -201,6 +203,7 @@ function route(){
   const h=(location.hash||"").slice(1); current = views[h] ? h : "today";
   $$("nav.tabs a").forEach(a=>{ if(a.dataset.tab===(current==="habits"||current==="week"?"today":current)) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
   render(); window.scrollTo(0,0);
+  const v=$("#view"); v.classList.remove("enter"); void v.offsetWidth; v.classList.add("enter");
 }
 window.addEventListener("hashchange", route);
 function render(){
@@ -690,7 +693,8 @@ views.today = { html(){
   ${scoreMini(k)}
   </div>`;
 }};
-setInterval(()=>{ if(current==="today" && !$(".scrim") && !/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||"")) render(); }, 60000);
+let lastTouch=0; ["touchstart","touchmove","scroll","wheel"].forEach(ev=>addEventListener(ev,()=>{ lastTouch=Date.now(); },{passive:true}));
+setInterval(()=>{ if(current==="today" && document.visibilityState==="visible" && Date.now()-lastTouch>4000 && !$(".scrim") && !/INPUT|TEXTAREA/.test((document.activeElement||{}).tagName||"")) render(); }, 60000);
 
 /* ================= FITNESS ================= */
 views.fitness = { html(){
@@ -848,7 +852,7 @@ async function exportCsv(){
 }
 
 /* ================= TODOS ================= */
-const TF = { type:"", for:"", tag:"", prio:"", sort:"priority", group:"none", q:"" };
+const TF = { type:"", for:"", tag:"", prio:"", sort:"priority", group:"none", q:"", open:false };
 views.todos = { html(){
   const s=sub.todos, all=Object.values(S.todos);
   const count=b=>all.filter(t=>todoBucket(t)===b).length;
@@ -861,13 +865,14 @@ views.todos = { html(){
   list.sort(s==="history"||s==="done"?(a,b)=>(b.doneAt||0)-(a.doneAt||0):sorters[TF.sort]);
   if(s==="today"){ const u=list.filter(t=>t.priority==="urgent"), r=list.filter(t=>t.priority!=="urgent"); list=[...u,...r]; }
   const fors=[...new Set([...(settings().forLists.Personal||[]),...(settings().forLists.Professional||[])])];
-  const filters=`<section class="card" style="gap:10px"><div class="form" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">
+  const tfOn=[TF.type,TF.for,TF.tag,TF.prio].filter(Boolean).length;
+  const filters=`<section class="card" style="gap:10px"><details class="tf-d" id="tf-d" ${TF.open||tfOn||matchMedia("(min-width:760px)").matches?"open":""}><summary>Filters and sort${tfOn?` · ${tfOn} on`:""}</summary><div class="form" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">
     <label class="f">Type<select id="tf-type"><option value="">All</option><option ${TF.type==="Personal"?"selected":""}>Personal</option><option ${TF.type==="Professional"?"selected":""}>Professional</option></select></label>
     <label class="f">For<select id="tf-for"><option value="">All</option>${fors.map(f=>`<option ${TF.for===f?"selected":""}>${esc(f)}</option>`).join("")}</select></label>
     <label class="f">Tag<select id="tf-tag"><option value="">All</option>${settings().todoTags.map(g=>`<option ${TF.tag===g?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
     <label class="f">Priority<select id="tf-prio"><option value="">All</option>${PRIOS.map(p=>`<option value="${p}" ${TF.prio===p?"selected":""}>${PRIO_LABEL[p]}</option>`).join("")}</select></label>
     <label class="f">Sort<select id="tf-sort">${[["priority","Priority"],["due","Due date"],["created","Newest"]].map(([v,l])=>`<option value="${v}" ${TF.sort===v?"selected":""}>${l}</option>`).join("")}</select></label>
-    <label class="f">Group<select id="tf-group">${[["none","No groups"],["type","Type"],["for","For"],["priority","Priority"],["tag","Tag"]].map(([v,l])=>`<option value="${v}" ${TF.group===v?"selected":""}>${l}</option>`).join("")}</select></label></div>
+    <label class="f">Group<select id="tf-group">${[["none","No groups"],["type","Type"],["for","For"],["priority","Priority"],["tag","Tag"]].map(([v,l])=>`<option value="${v}" ${TF.group===v?"selected":""}>${l}</option>`).join("")}</select></label></div></details>
     ${s==="history"?`<input type="search" id="tf-q" placeholder="Search old tasks" value="${esc(TF.q)}" aria-label="Search history">`:""}
     <div class="row between"><span class="tiny muted">${list.length} task${list.length===1?"":"s"}</span><button class="link" data-act="forlists">Edit For lists and tags</button></div></section>`;
   let groups=[["",list]];
@@ -878,6 +883,7 @@ views.todos = { html(){
   return header("To-dos","Personal and professional",segs,s,`<button class="btn sm" data-act="newtodo">+ Task</button>`)+`<div class="stack" style="gap:14px">${filters}<section class="card">${body}</section></div>`;
 },
 after(){
+  { const d=$("#tf-d"); if(d) d.ontoggle=()=>{ if(!matchMedia("(min-width:760px)").matches) TF.open=d.open; }; }
   [["#tf-type","type"],["#tf-for","for"],["#tf-tag","tag"],["#tf-prio","prio"],["#tf-sort","sort"],["#tf-group","group"]].forEach(([s,k])=>{ const el=$(s); if(el) el.onchange=()=>{ TF[k]=el.value; render(); }; });
   const q=$("#tf-q"); if(q) q.oninput=()=>{ TF.q=q.value; render(); };
 }};
@@ -1601,6 +1607,7 @@ function focusCard(){
 document.addEventListener("click", e => { const c=e.target.closest("[data-ckedit]"); if(!c) return; e.stopPropagation(); const k=todayKey(), d=day(k);
   sheet("Morning check-in", `<div class="stack"><span class="eyebrow">Sleep last night</span><div class="chips">${[4,5,6,7,8,9,10].map(h=>`<button class="chip" data-sleep="${h}" aria-pressed="${num(d.sleep)===h}">${h}h</button>`).join("")}</div>
     <span class="eyebrow">Mood</span><div class="moods">${MOODS.map(([v,e2,l])=>`<button data-mood="${v}" aria-pressed="${String(d.mood)===v}" aria-label="${l}"><span>${e2}</span><small>${l}</small></button>`).join("")}</div><button class="btn full" data-close>Done</button></div>`); }, true);
+if(window.visualViewport){ const vv=visualViewport; const kb=()=>{ const h=Math.max(0,Math.round(innerHeight-vv.height-vv.offsetTop)); document.documentElement.style.setProperty("--kb",(h>80?h:0)+"px"); document.body.classList.toggle("kb-open",h>80); }; vv.addEventListener("resize",kb); vv.addEventListener("scroll",kb); }
 function bootError(title, detail){
   $("#app").hidden=true; const l=$("#login"); l.hidden=false;
   l.innerHTML=`<div class="login"><section class="card"><img class="logo" src="/icons/icon-192.png" alt=""><h1>abhiOS</h1><p><strong>${esc(title)}</strong></p><p class="small muted mt0">${esc(detail)}</p><button class="btn ghost sm" onclick="location.reload()">Try again</button></section></div>`;

@@ -65,7 +65,7 @@ button{cursor:pointer}
 @media (min-width:760px){.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:5px;min-width:0;text-align:left}
 button.tile{cursor:pointer}
-button.tile:hover{border-color:var(--accent)}
+@media (hover:hover){button.tile:hover{border-color:var(--accent)}}
 .tile .v{font-family:var(--f-display);font-size:1.3rem;font-weight:700;overflow-wrap:anywhere}
 .tile .v small{font-size:.78rem;color:var(--muted);font-weight:600}
 
@@ -78,7 +78,7 @@ button.tile:hover{border-color:var(--accent)}
 .icon-btn{background:var(--sunk);border:0;border-radius:10px;min-width:38px;height:38px;display:grid;place-items:center;color:var(--ink);padding:0 10px;font-weight:600}
 .link{background:none;border:0;color:var(--accent);font-weight:600;padding:0;font-size:.85rem}
 .x{background:none;border:0;color:var(--muted);padding:4px 7px;border-radius:6px;font-size:1.1rem;line-height:1}
-.x:hover{color:var(--bad);background:var(--sunk)}
+@media (hover:hover){.x:hover{color:var(--bad);background:var(--sunk)}}
 input[type=text],input[type=number],input[type=date],input[type=time],input[type=search],select,textarea{background:var(--sunk);border:1px solid transparent;border-radius:10px;padding:9px 11px;min-width:0;width:100%}
 textarea{resize:vertical;min-height:70px}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);outline:none}
@@ -107,7 +107,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--m
 .item:first-child{border-top:0}
 .item .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .item.tap{cursor:pointer}
-.item.tap:hover .grow strong{color:var(--accent)}
+@media (hover:hover){.item.tap:hover .grow strong{color:var(--accent)}}
 .amt{font-weight:600;white-space:nowrap}
 .check{appearance:none;width:22px;height:22px;border:2px solid var(--muted);border-radius:7px;flex:none;display:grid;place-items:center;margin:0;cursor:pointer;background:var(--surface)}
 .check:checked{background:var(--accent);border-color:var(--accent)}
@@ -155,7 +155,7 @@ textarea.journal{min-height:260px;line-height:1.55;font-size:1rem;background:var
 .grid3{display:grid;grid-template-columns:1fr;gap:10px}
 @media (min-width:760px){.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}}
 button.card.jcard{text-align:left;cursor:pointer;gap:6px;font:inherit;color:inherit}
-button.card.jcard:hover,button.card.jcard.sel{border-color:var(--accent)}
+button.card.jcard.sel{border-color:var(--accent)}@media (hover:hover){button.card.jcard:hover{border-color:var(--accent)}}
 .habits{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
 .habit{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:10px 12px;text-align:left;display:flex;align-items:center;gap:8px;font-weight:600;font-size:.9rem;min-width:0}
 .habit .grow{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -185,9 +185,9 @@ nav.tabs a[aria-current=page]{color:var(--accent);background:var(--accent-soft)}
 
 /* sheet */
 .scrim{position:fixed;inset:0;background:rgba(8,12,10,.5);z-index:30;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:var(--surface);width:100%;max-width:600px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;
+.sheet{background:var(--surface);width:100%;max-width:600px;max-height:92vh;max-height:92dvh;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;
   padding:18px max(16px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:14px}
-@media (min-width:760px){.scrim{align-items:center}.sheet{border-radius:18px;max-height:86vh}}
+@media (min-width:760px){.scrim{align-items:center}.sheet{border-radius:18px;max-height:86vh;max-height:86dvh}}
 .sheet-h{display:flex;justify-content:space-between;align-items:center;gap:8px;position:sticky;top:-18px;background:var(--surface);padding-block:4px;z-index:1}
 .qa{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .qa button{border:1px solid var(--line);background:var(--sunk);border-radius:12px;padding:14px 6px;font-weight:600;font-size:.88rem;display:flex;flex-direction:column;align-items:center;gap:6px}
@@ -402,7 +402,7 @@ nav.tabs .navset svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke
 @keyframes fpulse{50%{opacity:.35}}
 body.focus-full nav.tabs,body.focus-full .fab,body.focus-full .fchip{display:none}
 body.focus-full{padding-left:0!important}
-.ffull{min-height:calc(100vh - 40px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px}
+.ffull{min-height:calc(100vh - 40px);min-height:calc(100dvh - 40px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px}
 .ffull .ftimer{width:min(520px,86vw,70vh)}
 .ffull .ft-time{font-size:clamp(3.5rem,14vw,7rem)}
 .flab{display:grid;grid-template-columns:minmax(0,1fr) minmax(60px,40%) auto;gap:10px;align-items:center}.flab .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -430,3 +430,49 @@ body.focus-full{padding-left:0!important}
 .span-all{grid-column:1/-1}
 details.more summary{cursor:pointer;font-size:.85rem;font-weight:600;color:var(--accent);padding:6px 0;list-style:none}
 details.more summary::-webkit-details-marker{display:none}
+
+/* ---------- iPhone / iPad polish ---------- */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{-webkit-tap-highlight-color:transparent}
+a,button,label,summary,select,input,textarea,[data-go],[data-act]{touch-action:manipulation}
+/* iOS zooms into any field under 16px: keep them at 16px on touch screens */
+@media (pointer:coarse){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px!important}
+  .x{min-width:40px;min-height:40px;display:inline-grid;place-items:center}
+  button.link{padding:10px 6px;margin:-10px -6px}
+  nav.tabs a{min-height:48px}
+}
+/* press feedback instead of sticky hover */
+@media (hover:none){
+  button,.tile,nav.tabs a,.chip,.habit{transition:transform .12s ease,opacity .12s ease}
+  button:active:not(:disabled),.tile:active,nav.tabs a:active,.item.tap:active{transform:scale(.97);opacity:.85}
+}
+/* sheets slide up on phone, fade-scale on iPad / laptop */
+.scrim{bottom:var(--kb,0px);animation:scrim-in .2s ease both;transition:bottom .2s ease}
+.scrim .sheet{animation:sheet-up .28s cubic-bezier(.2,.8,.2,1) both}
+.scrim.out{animation:scrim-out .18s ease both}
+.scrim.out .sheet{animation:sheet-down .18s ease both}
+@keyframes scrim-in{from{background:rgba(8,12,10,0)}}
+@keyframes scrim-out{to{background:rgba(8,12,10,0)}}
+@keyframes sheet-up{from{transform:translateY(100%)}}
+@keyframes sheet-down{to{transform:translateY(100%)}}
+@media (min-width:760px){
+  @keyframes sheet-up{from{transform:translateY(12px) scale(.97);opacity:0}}
+  @keyframes sheet-down{to{transform:translateY(8px) scale(.98);opacity:0}}
+}
+html.locked,html.locked body{overflow:hidden}
+.sheet-grab{width:38px;height:5px;border-radius:3px;background:var(--line);margin:-8px auto 0;flex:none}
+@media (min-width:760px){.sheet-grab{display:none}}
+/* page change */
+#view.enter{animation:view-in .22s ease both}
+@keyframes view-in{from{opacity:0;transform:translateY(6px)}}
+@media (prefers-reduced-motion:reduce){.scrim,.scrim .sheet,.scrim.out,.scrim.out .sheet,#view.enter{animation:none}}
+/* keyboard open on phone: hide floating bars so they don't sit on top of the keyboard */
+@media (max-width:759px){body.kb-open nav.tabs,body.kb-open .fab,body.kb-open .fchip{display:none}}
+/* to-do filters fold away on phone */
+details.tf-d>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:600;padding:2px 0}
+details.tf-d>summary::-webkit-details-marker{display:none}
+details.tf-d>summary::after{content:"";width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-right:4px;transition:transform .2s}
+details.tf-d[open]>summary::after{transform:rotate(225deg)}
+details.tf-d[open]>summary{margin-bottom:10px}
+@media (min-width:760px){details.tf-d>summary{display:none}}
