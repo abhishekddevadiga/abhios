@@ -38,17 +38,17 @@ const DEFAULTS = {
   todoTags:["Calls","Errands"],
   exercises:[],
   habits:[{id:"h-food",name:"Good food"},{id:"h-nosmoke",name:"No smoking"},{id:"h-nodrink",name:"No drinking"},{id:"h-walk",name:"Walked"},{id:"h-gym",name:"Gym"}],
-  schedTypes:["Meeting","Work","Personal","Gym","Travel"]
+  schedTypes:["Meeting","Work","Personal","Gym","Travel","Focus"]
 };
 
 /* ================= state + store ================= */
-const S = { settings: structuredClone(DEFAULTS), days:{}, money:{}, todos:{}, commitments:{}, schedule:{}, journal:{} };
+const S = { settings: structuredClone(DEFAULTS), days:{}, money:{}, todos:{}, commitments:{}, schedule:{}, journal:{}, focus:{} };
 let db = null, mode = "loading", downloads = null;
 const LS_KEY = "abhios-local-v2";
 const queue = {};
 
 function settings(){ return S.settings; }
-function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; return s; }
+function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; if(!s.schedTypes.includes("Focus")) s.schedTypes=[...s.schedTypes,"Focus"]; return s; }
 function saveSettings(){ put("settings/main", S.settings, 300); render(); }
 
 function day(k){ return S.days[k] || {date:k}; }
@@ -108,7 +108,7 @@ async function init(){
   db = P.makeDb(SESSION.user.id);
   mode = "db";
   setStatus("Loading your data…");
-  const need = 7; let got = 0;
+  const need = 8; let got = 0;
   const slow = setTimeout(()=>setStatus("Can't reach your data yet. Check your connection."), 10000);
   const fail = e => { clearTimeout(slow); console.error(e); setStatus("Lost the connection to your data. Pull to refresh or reopen the app."); };
   const once = fn => { let seen=false; return s => { fn(s); if(!seen){ seen=true; if(++got>=need){ clearTimeout(slow); setStatus(null); rollover(); setTimeout(()=>{ if(settings().gcalOn) syncGcal(false); }, 1500); } } render(); }; };
@@ -119,6 +119,7 @@ async function init(){
   db.collection("commitments").limit(500).onSnapshot(once(q => applyColl("commitments", q)), fail);
   db.collection("schedule").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("schedule", q)), fail);
   db.collection("journal").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("journal", q)), fail);
+  db.collection("focus").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("focus", q)), fail);
   if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(()=>{});
 }
 function showLogin(){
@@ -505,7 +506,9 @@ function todoSheet(id, preset={}){
     <div class="stack full"><span class="eyebrow">Checklist</span><div id="t-cl" class="stack"></div><div class="row" style="flex-wrap:nowrap"><input type="text" id="t-cl-new" placeholder="Add a step"><button type="button" class="btn ghost" id="t-cl-add">Add</button></div></div>
     <p class="tiny muted full mt0">The time shows on the task. Phone notifications need abhiOS installed as an app, which this page can't do yet.</p>
     <button class="btn full">${id?"Save changes":"Add task"}</button>
+    ${id&&!t.done?`<button type="button" class="btn ghost full" id="t-focus">▶ Focus on this</button>`:""}
     ${id?`<button type="button" class="btn danger full" id="t-del">Delete task</button>`:""}</form>`, (root,close)=>{
+    { const tf=$("#t-focus",root); if(tf) tf.onclick=()=>{ close(); FS.todoId=id; FS.label=t.title; FS.mode="timer"; location.hash="focus"; }; }
     $("#t-type",root).onclick=e=>{ const b=e.target.closest("[data-v]"); if(!b) return; type=b.dataset.v; $$("#t-type button",root).forEach(x=>x.setAttribute("aria-pressed",x===b)); t.for=""; $("#t-for",root).innerHTML=`<option value="">Not set</option>${forOpts(type)}<option value="__new">+ Add new…</option>`; };
     $("#t-for",root).onchange=e=>{ if(e.target.value!=="__new") return; e.target.value="";
       const lab=e.target.parentElement; if($("#t-for-new",root)) return; lab.insertAdjacentHTML("afterend",`<div class="row full" id="t-for-new" style="flex-wrap:nowrap"><input type="text" id="t-for-name" placeholder="e.g. Business name, Gym, Family"><button type="button" class="btn sm" id="t-for-ok">Add</button></div>`); $("#t-for-name",root).focus();
@@ -628,6 +631,7 @@ views.today = { html(){
   ${upNext()}
   ${checkinCard(k)}
   ${planCard(k)}
+  ${focusCard()}
   <section class="card mint"><div class="card-h"><h2>Habits</h2><button class="link" data-go="habits">Streaks and edit</button></div>${habitsBlock(k)}</section>
     <section class="card"><div class="card-h"><h2>Water</h2><span class="tiny muted">1 glass = 250 ml</span></div>${waterBlock(k)}</section>
     <section class="card"><div class="card-h"><h2>Gym today</h2><button class="btn sm" data-act="gym">+ Log set</button></div>
@@ -992,20 +996,20 @@ function aiErr(e){ const c=e&&e.code; if(c==="not_configured"||c==="not_allowed"
 const busy=(btn,on,label)=>{ if(!btn) return; if(on){ btn.dataset.l=btn.innerHTML; btn.disabled=true; btn.innerHTML=`<span class="spin"></span>${label||"Thinking…"}`; } else { btn.disabled=false; if(btn.dataset.l) btn.innerHTML=btn.dataset.l; } };
 
 /* ================= LIFE SCORE ================= */
-const SCORE_W = {water:15, steps:15, food:15, habits:20, gym:10, todos:15, sleep:10};
-const SCORE_LABEL = {water:"Water", steps:"Steps", food:"Food", habits:"Habits", gym:"Gym", todos:"To-dos", sleep:"Sleep"};
+const SCORE_W = {water:15, steps:10, food:15, habits:15, gym:10, todos:15, sleep:10, focus:10};
+const SCORE_LABEL = {water:"Water", steps:"Steps", food:"Food", habits:"Habits", gym:"Gym", todos:"To-dos", sleep:"Sleep", focus:"Focus"};
 function sleepVal(h){ h=num(h); if(!h) return 0; if(h>=7&&h<=9) return 1; if(h>9) return .8; if(h>=6) return .7; if(h>=5) return .4; return .2; }
 function todoVal(k){ const all=Object.values(S.todos);
   const done=all.filter(t=>t.done&&t.doneDay===k).length;
   const open=all.filter(t=>t.due&&t.due<=k&&(!t.done||(t.doneDay&&t.doneDay>k))&&(k===todayKey()||t.due===k)).length;
   return (done+open)?done/(done+open):1; }
 function dayScore(k){
-  const d=S.days[k]; if(!d) return null; const g=settings().goals, hs=settings().habits, ft=foodTotals(k);
+  const d=S.days[k]||(sessionsOn(k).length?{date:k}:null); if(!d) return null; const g=settings().goals, hs=settings().habits, ft=foodTotals(k);
   const r=ft.kcal/(g.kcal||2200), kv=!ft.kcal?0:r<=1?r:Math.max(0,1-(r-1)*2);
   const v={ water:Math.min(1,num(d.water)/(g.water||8)), steps:Math.min(1,num(d.steps)/(g.steps||8000)),
     food:ft.kcal?kv*.6+Math.min(1,ft.protein/(g.protein||120))*.4:0,
     habits:hs.length?hs.filter(h=>habitDone(k,h.id)).length/hs.length:0,
-    gym:(d.gym||[]).length||habitDone(k,"h-gym")?1:0, todos:todoVal(k), sleep:sleepVal(d.sleep) };
+    gym:(d.gym||[]).length||habitDone(k,"h-gym")?1:0, todos:todoVal(k), sleep:sleepVal(d.sleep), focus:focusVal(k) };
   let score=0; for(const p in SCORE_W) score+=SCORE_W[p]*Math.max(0,Math.min(1,v[p]));
   return {score:Math.round(score), v};
 }
@@ -1016,7 +1020,7 @@ function scoreCard(k){
   return `<section class="card"><div class="card-h"><h2>Life score</h2><button class="link" data-go="week">Weekly report</button></div>
     <div class="row" style="flex-wrap:nowrap;gap:16px;align-items:center">${ring(sc.score, String(sc.score), "of 100", 128, scoreColor(sc.score))}
     <div class="stack" style="gap:6px;flex:1;min-width:0">${parts}</div></div>
-    <span class="tiny muted">${y?`Yesterday ${y.score}. `:""}Water, steps, food, habits, gym, to-dos and sleep all count.</span></section>`;
+    <span class="tiny muted">${y?`Yesterday ${y.score}. `:""}Water, steps, food, habits, gym, to-dos, sleep and focus all count.</span></section>`;
 }
 function yearHeat(){
   const t=todayKey(), start=addDays(t,-363-((parseKey(t).getDay()+6)%7)); let cells="", months="";
@@ -1118,7 +1122,7 @@ function weekStats(ws){
   const overdue=Object.values(S.todos).filter(t=>!t.done&&t.due&&t.due<todayKey()).length;
   const habit=hs.map(h=>({name:h.name,n:ks.filter(k=>habitDone(k,h.id)).length}));
   return {ks, scores, avgScore:Math.round(avg(got.map(s=>s.score))), sleep:avg(sl), mood:avg(md), steps:avg(ks.map(k=>num(day(k).steps))), water:avg(ks.map(k=>num(day(k).water))),
-    kcal:avg(ks.map(k=>foodTotals(k).kcal).filter(Boolean)), spent, prevSpent, byTag, gymDays, prs, tasksDone, overdue, habit, days:ks.length};
+    kcal:avg(ks.map(k=>foodTotals(k).kcal).filter(Boolean)), spent, prevSpent, byTag, gymDays, prs, tasksDone, overdue, habit, days:ks.length, focusMins:ks.reduce((x,k)=>x+focusMinsOn(k),0), focusSessions:ks.reduce((x,k)=>x+sessionsOn(k).length,0)};
 }
 views.week = { html(){
   const t=todayKey(); if(!WK.start) WK.start=weekStart(t); const ws=WK.start, we=addDays(ws,6), st=weekStats(ws);
@@ -1132,7 +1136,7 @@ views.week = { html(){
   return header("Weekly report", `${fmtShort(ws)} – ${fmtShort(we)}`, null, null, `<button class="icon-btn" data-go="today">‹ Today</button>`)+`
   <div class="row between"><button class="icon-btn" data-wk="-7" aria-label="Previous week">‹ Prev</button><strong>${ws===weekStart(t)?"This week":esc(fmtShort(ws)+" – "+fmtShort(we))}</strong><button class="icon-btn" data-wk="7" aria-label="Next week" ${ws>=weekStart(t)?"disabled style=\"opacity:.35\"":""}>Next ›</button></div>
   <div class="tiles">${tile("Avg score",st.avgScore||"–")}${tile("Avg sleep",st.sleep?st.sleep.toFixed(1)+"<small> h</small>":"–")}${tile("Avg steps",n0(st.steps))}${tile("Gym days",st.gymDays+"<small> / "+st.days+"</small>")}
-    ${tile("Spent",rs(st.spent)+(st.prevSpent?`<small> ${st.spent>=st.prevSpent?"+":"−"}${Math.abs(Math.round((st.spent/st.prevSpent-1)*100))}%</small>`:""))}${tile("Water / day",st.water.toFixed(1)+"<small> glasses</small>")}${tile("Tasks done",st.tasksDone)}${tile("Avg mood",st.mood?MOODS[Math.round(st.mood)-1][1]+"<small> "+st.mood.toFixed(1)+"</small>":"–")}</div>
+    ${tile("Spent",rs(st.spent)+(st.prevSpent?`<small> ${st.spent>=st.prevSpent?"+":"−"}${Math.abs(Math.round((st.spent/st.prevSpent-1)*100))}%</small>`:""))}${tile("Water / day",st.water.toFixed(1)+"<small> glasses</small>")}${tile("Tasks done",st.tasksDone)}${tile("Focus",fmtMins(st.focusMins)+`<small> · ${st.focusSessions} sessions</small>`)}${tile("Avg mood",st.mood?MOODS[Math.round(st.mood)-1][1]+"<small> "+st.mood.toFixed(1)+"</small>":"–")}</div>
   <div class="grid">
   <section class="card night span2"><div class="card-h"><h2>Suggestions</h2>${SAMPLE?`<button class="btn sm" id="wk-ai">${notes?"Refresh":"Ask Claude"}</button>`:""}</div>
     ${notes?`<div class="plan">${esc(notes)}</div>`:`<p class="empty">${SAMPLE?"Claude reads this week's numbers and gives you 3 honest, specific suggestions.":"Claude features aren't set up yet."}</p>`}</section>
@@ -1148,7 +1152,7 @@ views.week = { html(){
     const sum={week:`${ws} to ${addDays(ws,6)}`, avgLifeScore:st.avgScore, dailyScores:st.ks.map((k,i)=>({day:k,score:st.scores[i]?st.scores[i].score:null,sleep:num(day(k).sleep)||null,mood:num(day(k).mood)||null,steps:num(day(k).steps),spent:spentOn(k)})),
       avgSleepHours:+st.sleep.toFixed(1), avgSteps:Math.round(st.steps), stepGoal:settings().goals.steps, avgWater:+st.water.toFixed(1), waterGoal:settings().goals.water, avgKcal:Math.round(st.kcal), kcalGoal:settings().goals.kcal,
       gymDays:st.gymDays, newPRs:st.prs, spent:st.spent, lastWeekSpent:st.prevSpent, spendByTag:Object.fromEntries(Object.entries(st.byTag).map(([id,v])=>[id==="_none"?"Untagged":(tagById(id)||{}).name||id,v])),
-      habits:st.habit, tasksDone:st.tasksDone, overdueTasks:st.overdue};
+      habits:st.habit, tasksDone:st.tasksDone, overdueTasks:st.overdue, focusMinutes:st.focusMins, focusSessions:st.focusSessions};
     try{ const {text}=await SAMPLE(`You are Abhishek's honest, kind personal coach. Here is his week as JSON. Give exactly 3 suggestions for next week, each one line starting with "• ", specific and doable, pointing at the pattern in the numbers (for example sleep vs mood, spending spikes, missed habits). Then one line starting "Win: " naming the best thing about the week. Plain text, under 110 words.
 
 ${JSON.stringify(sum)}`,{cache:false});
@@ -1188,6 +1192,7 @@ function localParse(txt){
   const date=/\byesterday\b/.test(l)?addDays(k,-1):/\btomorrow\b/.test(l)?addDays(k,1):k;
   if(/^(spent|paid|spend)\b/.test(l)&&v) return [{type:"expense",amount:v,note:s.replace(/^(spent|paid|spend)\s*₹?\s*[\d,.]+\s*(rs|rupees)?\s*(on|for)?\s*/i,""),date,mode:/\bcash\b/.test(l)?"Cash":/\bcard\b/.test(l)?"Card":"UPI",tags:[]}];
   if(/^(received|got|income|salary)\b/.test(l)&&v) return [{type:"income",amount:v,note:s.replace(/^\w+\s*₹?\s*[\d,.]+\s*(from)?\s*/i,""),date,mode:"UPI",tags:[]}];
+  if(/^focus\b/.test(l)) return [{type:"focus",mins:v||fset().len,label:s.replace(/^focus\s*(\d+\s*(m|min|mins|minutes)?)?\s*(on|for)?\s*/i,"")}];
   if(/water|glass/.test(l)) return [{type:"water",glasses:v||1,date}];
   if(/steps?\b/.test(l)&&v) return [{type:"steps",steps:v,date}];
   if(/^(weight|weigh)/.test(l)&&v) return [{type:"weight",kg:v,date}];
@@ -1211,6 +1216,7 @@ Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD
 {"type":"sleep","hours":n,"date":""}
 {"type":"mood","mood":1-5,"date":""}
 {"type":"journal","text":"","date":""}
+{"type":"focus","mins":n,"label":""}  (start a focus timer now, e.g. "focus 24 on client deck"; mins default 24)
 Money tags available: ${JSON.stringify(st.tags.map(t=>t.name))}. Use as many actions as the note implies. Default date is today; default mode UPI. Work or business tasks are Professional.
 
 Note: ${JSON.stringify(txt)}`;
@@ -1232,6 +1238,7 @@ function describeAction(a){
     case "habit": return `Habit done: ${a.habit}${d}`;
     case "sleep": return `Slept ${num(a.hours)} h${d}`;
     case "mood": return `Mood: ${(MOODS[Math.max(1,Math.min(5,Math.round(num(a.mood))))-1]||[])[2]||""}${d}`;
+    case "focus": return `Start focus: ${num(a.mins)||fset().len} min${a.label?` on ${a.label}`:""}`;
     case "journal": return `Journal: "${String(a.text||"").slice(0,80)}"${d}`;
   } return `Unknown: ${a.type}`;
 }
@@ -1249,6 +1256,7 @@ function applyAction(a){
     case "habit": { const h=st.habits.find(x=>x.name.toLowerCase()===String(a.habit||"").toLowerCase()); if(h&&!habitDone(k,h.id)) toggleHabit(k,h.id); break; }
     case "sleep": if(num(a.hours)) mutDay(k,d=>d.sleep=num(a.hours)); break;
     case "mood": mutDay(k,d=>d.mood=Math.max(1,Math.min(5,Math.round(num(a.mood))))); break;
+    case "focus": startFocus({mins:num(a.mins)||fset().len, label:String(a.label||""), todoId:"", mode:"timer"}); location.hash="focus"; break;
     case "journal": { const prev=jText(k); S.journal[k]={date:k,text:(prev?prev.trimEnd()+"\n\n":"")+String(a.text||""),updatedAt:Date.now()}; put("journal/"+k,S.journal[k],100); render(); break; }
   }
 }
@@ -1355,6 +1363,195 @@ setInterval(()=>{
   if(MCP && settings().gcalOn && GC.state!=="busy" && GC.at && Date.now()-GC.at>30*60000 && document.visibilityState==="visible") syncGcal(false);
   const ae=document.activeElement; if((current==="today"||current==="schedule") && !(ae && $("#view").contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) && !$(".scrim")) render();
 },60000);
+/* ================= FOCUS ================= */
+const FOCUS_DEF = {len:24, brk:5, longBrk:15, every:4, autoBreak:true, goal:5};
+const FS = { mins:null, label:"", todoId:"", mode:"timer", full:false, week:null };
+const BASE_TITLE = document.title;
+function fset(){ return {...FOCUS_DEF, ...(settings().focus||{})}; }
+function fActive(){ return settings().focusActive||null; }
+function setActive(a){ S.settings.focusActive=a; put("settings/main", S.settings, 50); }
+function fElapsed(a){ if(!a) return 0; return Math.max(0, (a.pausedAt||Date.now()) - a.startedAt - (a.pausedTotal||0)); }
+function fRemain(a){ return a.planned*60000 - fElapsed(a); }
+const mmss = ms => { const s=Math.max(0,Math.round(ms/1000)), h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60; return (h?h+":"+String(m).padStart(2,"0"):String(m))+":"+String(x).padStart(2,"0"); };
+const fmtMins = m => { m=Math.round(m); const h=Math.floor(m/60); return h?`${h}h${m%60?" "+(m%60)+"m":""}`:`${m}m`; };
+const hmOf = t => { const d=new Date(t); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); };
+function sessionsOn(k){ return Object.values(S.focus).filter(f=>f.date===k).sort((a,b)=>(a.startedAt||0)-(b.startedAt||0)); }
+function focusMinsOn(k){ return sessionsOn(k).reduce((a,f)=>a+num(f.mins),0); }
+function focusStreak(){ let k=todayKey(); if(!sessionsOn(k).length) k=addDays(k,-1); let n=0; while(sessionsOn(k).length){ n++; k=addDays(k,-1); } return n; }
+function focusVal(k){ const fs=fset(); return Math.min(1, focusMinsOn(k)/Math.max(1,fs.goal*fs.len)); }
+
+function askNotify(){ try{ if("Notification" in window && Notification.permission==="default") Notification.requestPermission(); }catch(e){} }
+function beep(){ try{ const C=window.AudioContext||window.webkitAudioContext; if(!C) return; const c=new C();
+  [0,0.35,0.7].forEach((t,i)=>{ const o=c.createOscillator(), g=c.createGain(); o.frequency.value=i===2?880:660; o.connect(g); g.connect(c.destination);
+    g.gain.setValueAtTime(0.0001,c.currentTime+t); g.gain.exponentialRampToValueAtTime(0.25,c.currentTime+t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,c.currentTime+t+0.3); o.start(c.currentTime+t); o.stop(c.currentTime+t+0.32); });
+  setTimeout(()=>c.close(),1500); }catch(e){} }
+function alertDone(title, body){
+  beep(); try{ navigator.vibrate && navigator.vibrate([200,100,200]); }catch(e){}
+  try{ if(document.hidden && "Notification" in window && Notification.permission==="granted" && navigator.serviceWorker)
+    navigator.serviceWorker.ready.then(r=>r.showNotification(title,{body, icon:"/icons/icon-192.png", tag:"focus", data:{url:"/#focus"}})); }catch(e){}
+  toast(body);
+}
+
+function startFocus(o={}){
+  const fs=fset();
+  const a={id:uid(), phase:"focus", mode:o.mode||FS.mode, planned:num(o.mins)||num(FS.mins)||fs.len, label:String(o.label!=null?o.label:FS.label||"").trim(),
+    todoId:o.todoId!=null?o.todoId:(FS.todoId||""), startedAt:Date.now(), pausedAt:null, pausedTotal:0, distractions:0};
+  setActive(a); askNotify(); render(); fTick(); if(current==="focus") window.scrollTo({top:0,behavior:"smooth"});
+}
+function startBreak(long){ const fs=fset(); setActive({id:uid(), phase:"break", mode:"timer", planned:long?fs.longBrk:fs.brk, label:long?"Long break":"Break", startedAt:Date.now(), pausedAt:null, pausedTotal:0}); render(); }
+function pauseFocus(){ const a=fActive(); if(!a||a.pausedAt) return; setActive({...a, pausedAt:Date.now()}); render(); }
+function resumeFocus(){ const a=fActive(); if(!a||!a.pausedAt) return; setActive({...a, pausedTotal:(a.pausedTotal||0)+Date.now()-a.pausedAt, pausedAt:null}); render(); }
+function discardFocus(){ const a=fActive(); if(!a) return; setActive(null); exitFull(); render();
+  if(a.phase==="break") toast("Break skipped"); else toast("Session discarded", ()=>{ setActive(a); render(); }); }
+function finishFocus(auto){
+  const a=fActive(); if(!a) return;
+  if(a.phase==="break"){ setActive(null); render(); if(auto) alertDone("Break over","Break's over. Ready for the next session?"); return; }
+  const ms=a.mode==="stopwatch"?fElapsed(a):Math.min(fElapsed(a), a.planned*60000), mins=Math.round(ms/60000);
+  setActive(null);
+  if(mins<1){ exitFull(); render(); toast("Under a minute, so it wasn't saved."); return; }
+  const endAt=auto?a.startedAt+(a.pausedTotal||0)+ms:Date.now(), todo=a.todoId&&S.todos[a.todoId];
+  const label=a.label||(todo&&todo.title)||"Focus";
+  const f={id:a.id, date:key(a.startedAt), start:hmOf(a.startedAt), end:hmOf(endAt), startedAt:a.startedAt, mins, planned:a.mode==="stopwatch"?null:a.planned,
+    mode:a.mode, label, todoId:a.todoId||"", distractions:a.distractions||0, note:"", createdAt:Date.now()};
+  setDoc("focus", f);
+  setDoc("schedule", {id:"focus-"+f.id, date:f.date, start:f.start, end:f.end, title:"Focus: "+label, type:"Focus", notes:"", done:true, source:"focus", createdAt:Date.now()});
+  if(auto) alertDone("Session done", `${mins} min of focus on ${label}. Take a break.`);
+  const n=sessionsOn(f.date).length, fs=fset();
+  if(fs.autoBreak && a.mode!=="stopwatch") startBreak(n%fs.every===0); else exitFull();
+  afterSheet(f);
+}
+function afterSheet(f){
+  const todo=f.todoId&&S.todos[f.todoId];
+  sheet(`Nice work · ${fmtMins(f.mins)}`, `<form class="stack" id="fa">
+    <p class="small muted mt0">${esc(f.label)} · ${esc(fmtTime(f.start))} – ${esc(fmtTime(f.end))}${f.distractions?` · ${f.distractions} ${f.distractions===1?"distraction":"distractions"}`:""}</p>
+    <label class="f">What did you get done? (optional)<input type="text" id="fa-note" placeholder="e.g. Finished first draft of the deck"></label>
+    ${todo&&!todo.done?`<label class="item" style="cursor:pointer"><input type="checkbox" class="check" id="fa-done"><span class="grow">Mark “${esc(todo.title)}” done</span></label>`:""}
+    <button class="btn full">Save</button></form>`, (root,close)=>{
+    $("#fa",root).onsubmit=e=>{ e.preventDefault(); const note=$("#fa-note",root).value.trim();
+      if(note){ setDoc("focus",{...S.focus[f.id]||f, note}); const b=S.schedule["focus-"+f.id]; if(b) setDoc("schedule",{...b, notes:note}); }
+      const d=$("#fa-done",root); if(d&&d.checked) completeTodo(f.todoId,true);
+      close(); };
+  });
+}
+function focusSettingsSheet(){
+  const fs=fset();
+  sheet("Focus settings", `<form class="form" id="fsx">
+    <label class="f">Session length (min)<input type="number" id="fx-len" min="1" max="240" value="${fs.len}"></label>
+    <label class="f">Daily goal (sessions)<input type="number" id="fx-goal" min="1" max="20" value="${fs.goal}"></label>
+    <label class="f">Short break (min)<input type="number" id="fx-brk" min="1" max="60" value="${fs.brk}"></label>
+    <label class="f">Long break (min)<input type="number" id="fx-lbrk" min="1" max="90" value="${fs.longBrk}"></label>
+    <label class="f">Long break after every<input type="number" id="fx-every" min="2" max="10" value="${fs.every}"></label>
+    <label class="item full" style="cursor:pointer"><input type="checkbox" class="check" id="fx-auto" ${fs.autoBreak?"checked":""}><span class="grow">Start the break by itself when a session ends</span></label>
+    <button class="btn full">Save</button></form>`, (root,close)=>{
+    $("#fsx",root).onsubmit=e=>{ e.preventDefault(); const v=id=>Math.max(1,Math.round(num($(id,root).value)));
+      S.settings.focus={len:v("#fx-len"), goal:v("#fx-goal"), brk:v("#fx-brk"), longBrk:v("#fx-lbrk"), every:Math.max(2,v("#fx-every")), autoBreak:$("#fx-auto",root).checked};
+      FS.mins=null; saveSettings(); close(); toast("Focus settings saved"); };
+  });
+}
+function exitFull(){ FS.full=false; document.body.classList.remove("focus-full"); try{ if(document.fullscreenElement) document.exitFullscreen(); }catch(e){} }
+function enterFull(){ FS.full=true; document.body.classList.add("focus-full"); try{ const el=document.documentElement; el.requestFullscreen && el.requestFullscreen().catch(()=>{}); }catch(e){} render(); }
+document.addEventListener("fullscreenchange", ()=>{ if(!document.fullscreenElement && FS.full){ FS.full=false; document.body.classList.remove("focus-full"); render(); } });
+
+function bigTimer(a){
+  const R=120, C=2*Math.PI*R, sw=a&&a.mode==="stopwatch";
+  const el=a?fElapsed(a):0, frac=!a?0:sw?(el%3600000)/3600000:Math.min(1,el/(a.planned*60000));
+  const txt=!a?mmss((num(FS.mins)||fset().len)*60000):sw?mmss(el):mmss(fRemain(a));
+  const col=a&&a.phase==="break"?"var(--water)":"var(--accent)";
+  return `<div class="ftimer"><svg viewBox="0 0 280 280" role="img" aria-label="Timer">
+    <circle cx="140" cy="140" r="${R}" fill="none" stroke="var(--sunk)" stroke-width="14"/>
+    <circle id="fc-arc" cx="140" cy="140" r="${R}" fill="none" stroke="${col}" stroke-width="14" stroke-linecap="round" transform="rotate(-90 140 140)" stroke-dasharray="${(C*frac).toFixed(1)} ${C.toFixed(1)}" ${a?"":"stroke-opacity=\"0\""} data-c="${C.toFixed(2)}"/></svg>
+    <div class="ft-in"><span class="eyebrow">${!a?(FS.mode==="stopwatch"?"Stopwatch":"Ready"):a.phase==="break"?esc(a.label):a.pausedAt?"Paused":sw?"Stopwatch":"Focusing"}</span>
+    <span class="ft-time" id="fc-time">${txt}</span>${a&&a.phase==="focus"&&(a.label||a.todoId)?`<span class="small muted ft-lab">${esc(a.label||(S.todos[a.todoId]||{}).title||"")}</span>`:""}</div></div>`;
+}
+views.focus = { html(){
+  const a=fActive(), fs=fset(), k=todayKey(), ss=sessionsOn(k), mins=focusMinsOn(k);
+  if(FS.full && a) return `<div class="ffull">${bigTimer(a)}<div class="row" style="justify-content:center">${a.pausedAt?`<button class="btn" data-f="resume">Resume</button>`:`<button class="btn ghost" data-f="pause">Pause</button>`}
+    ${a.phase==="focus"?`<button class="btn ghost" data-f="distract">Distracted +1${a.distractions?` (${a.distractions})`:""}</button><button class="btn" data-f="finish">Finish</button>`:`<button class="btn" data-f="discard">Skip break</button>`}
+    <button class="btn ghost" data-f="unfull">Exit full screen</button></div></div>`;
+  const open=Object.values(S.todos).filter(t=>!t.done).sort((x,y)=>prioRank(x.priority)-prioRank(y.priority)||(x.due||"9").localeCompare(y.due||"9")).slice(0,6);
+  const sel=FS.todoId&&S.todos[FS.todoId];
+  const durs=[15,24,45,60], cur=num(FS.mins)||fs.len;
+  const control=a?`<div class="row" style="justify-content:center">
+      ${a.pausedAt?`<button class="btn" data-f="resume">Resume</button>`:`<button class="btn ghost" data-f="pause">Pause</button>`}
+      ${a.phase==="focus"?`<button class="btn" data-f="finish">${a.mode==="stopwatch"?"Stop and save":"Finish early"}</button><button class="btn ghost" data-f="distract">Distracted +1${a.distractions?` (${a.distractions})`:""}</button><button class="btn ghost danger-t" data-f="discard">Discard</button>`
+        :`<button class="btn" data-f="discard">Skip break</button><button class="btn ghost" data-f="next">Start next session</button>`}
+      <button class="btn ghost" data-f="full">⛶ Full screen</button></div>`
+    :`<div class="stack" style="gap:12px">
+      <div class="seg" role="group" aria-label="Mode"><button data-fmode="timer" aria-pressed="${FS.mode==="timer"}">Timer</button><button data-fmode="stopwatch" aria-pressed="${FS.mode==="stopwatch"}">Stopwatch</button></div>
+      ${FS.mode==="timer"?`<div class="chips" style="justify-content:center">${durs.map(m=>`<button class="chip" data-fmin="${m}" aria-pressed="${cur===m}">${m} min</button>`).join("")}<label class="chip fcust">Custom <input type="number" id="f-cust" min="1" max="240" value="${durs.includes(cur)?"":cur}" placeholder="min"></label></div>`:""}
+      <label class="f">What are you working on?<input type="text" id="f-label" value="${esc(sel?sel.title:FS.label)}" placeholder="e.g. Client deck, Study, Emails" list="f-todos"></label>
+      <datalist id="f-todos">${Object.values(S.todos).filter(t=>!t.done).map(t=>`<option value="${esc(t.title)}">`).join("")}</datalist>
+      ${open.length?`<div class="stack" style="gap:6px"><span class="eyebrow">Or pick a to-do</span><div class="chips">${open.map(t=>`<button class="chip" data-ftodo="${esc(t.id)}" aria-pressed="${FS.todoId===t.id}">${t.priority==="urgent"?"🔴 ":""}${esc(t.title.length>34?t.title.slice(0,33)+"…":t.title)}</button>`).join("")}</div></div>`:""}
+      <button class="btn full fstart" data-f="start">▶ Start ${FS.mode==="stopwatch"?"stopwatch":cur+" min focus"}</button></div>`;
+  // week
+  const t=todayKey(); if(!FS.week) FS.week=weekStart(t); const ws=FS.week, wk=[...Array(7)].map((_,i)=>addDays(ws,i));
+  const wm=wk.map(focusMinsOn), wTot=wm.reduce((x,y)=>x+y,0), max=Math.max(60,...wm), best=wm.indexOf(Math.max(...wm));
+  const bars=wk.map((d,i)=>`<div class="wb"><span class="tiny">${wm[i]?fmtMins(wm[i]):""}</span><i style="height:${wm[i]?Math.max(4,wm[i]/max*100):2}%;background:var(--accent)"></i><span class="tiny muted">${parseKey(d).toLocaleDateString("en-IN",{weekday:"short"}).slice(0,2)}</span></div>`).join("");
+  const byLab={}; Object.values(S.focus).filter(f=>f.date>=ws&&f.date<=addDays(ws,6)).forEach(f=>byLab[f.label||"Focus"]=(byLab[f.label||"Focus"]||0)+num(f.mins));
+  const labs=Object.entries(byLab).sort((x,y)=>y[1]-x[1]).slice(0,6), lmax=labs.length?labs[0][1]:1;
+  const recent=Object.values(S.focus).filter(f=>f.date<k&&f.date>=addDays(k,-14)).sort((x,y)=>y.startedAt-x.startedAt);
+  const sRow=f=>`<div class="item"><div class="grow"><strong style="font-weight:600">${esc(f.label||"Focus")}</strong><div class="tiny muted">${esc(fmtTime(f.start))} – ${esc(fmtTime(f.end))}${f.distractions?` · ${f.distractions} distracted`:""}${f.mode==="stopwatch"?" · stopwatch":""}</div>${f.note?`<div class="small">${esc(f.note)}</div>`:""}</div><strong class="small">${fmtMins(f.mins)}</strong><button class="icon-btn" data-fdel="${esc(f.id)}" aria-label="Delete session">×</button></div>`;
+  const dots=[...Array(Math.max(fs.goal,ss.length))].map((_,i)=>`<i class="fdot ${i<ss.length?"on":""}"></i>`).join("");
+  return header("Focus", a?(a.phase==="break"?"On a break":"Session running"):`${ss.length} of ${fs.goal} sessions today`, null, null, `<button class="icon-btn" data-f="settings" aria-label="Focus settings">⚙</button>`)+`
+  <div class="grid fgrid">
+    <section class="card ${a&&a.phase==="focus"?"night":""} ftop">${bigTimer(a)}${control}</section>
+    <section class="card mint"><div class="card-h"><h2>Today</h2><span class="small muted">${fmtMins(mins)} focused</span></div>
+      <div class="fdots">${dots}</div><span class="tiny muted">${ss.length>=fs.goal?"Daily goal reached.":`${fs.goal-ss.length} more to reach your goal of ${fs.goal}.`}${focusStreak()>1?` ${focusStreak()}-day streak.`:""}</span>
+      ${ss.length?`<div class="list">${ss.slice().reverse().map(sRow).join("")}</div>`:`<p class="empty">No sessions yet today.</p>`}</section>
+    <section class="card"><div class="card-h"><h2>${ws===weekStart(t)?"This week":esc(fmtShort(ws)+" – "+fmtShort(addDays(ws,6)))}</h2><div class="row"><button class="icon-btn" data-fwk="-7" aria-label="Previous week">‹</button><button class="icon-btn" data-fwk="7" aria-label="Next week" ${ws>=weekStart(t)?"disabled style=\"opacity:.35\"":""}>›</button></div></div>
+      <div class="row between"><div><div class="eyebrow">Total</div><div class="big">${fmtMins(wTot)}</div></div><div style="text-align:right"><div class="eyebrow">Best day</div><div class="big">${wm[best]?parseKey(wk[best]).toLocaleDateString("en-IN",{weekday:"short"}):"–"}</div></div></div>
+      <div class="wbars">${bars}</div></section>
+    <section class="card butter"><div class="card-h"><h2>Where the time went</h2><span class="tiny muted">This week</span></div>
+      ${labs.length?`<div class="stack" style="gap:8px">${labs.map(([l,m])=>`<div class="flab"><span class="small">${esc(l)}</span><span class="bar"><i style="width:${Math.round(m/lmax*100)}%"></i></span><strong class="tiny">${fmtMins(m)}</strong></div>`).join("")}</div>`:`<p class="empty">Name your sessions to see where your time goes.</p>`}</section>
+    <section class="card span2"><div class="card-h"><h2>Past two weeks</h2><span class="tiny muted">${recent.length} ${recent.length===1?"session":"sessions"}</span></div>
+      ${recent.length?`<div class="list">${groupRecent(recent.slice(0,40),sRow)}</div>`:`<p class="empty">Your earlier sessions will be listed here.</p>`}</section>
+  </div>`;
+}, after(){
+  const c=$("#f-cust"); if(c) c.oninput=()=>{ const v=Math.round(num(c.value)); if(v>0){ FS.mins=v; $$("[data-fmin]").forEach(b=>b.setAttribute("aria-pressed","false")); const s=$(".fstart"); if(s) s.textContent=`▶ Start ${v} min focus`; } };
+  const l=$("#f-label"); if(l) l.oninput=()=>{ FS.label=l.value; const t=Object.values(S.todos).find(x=>!x.done&&x.title===l.value); FS.todoId=t?t.id:""; };
+}};
+document.addEventListener("click", e => {
+  const f=e.target.closest("[data-f]"); if(f){ const a=f.dataset.f;
+    ({ start:()=>startFocus({}), pause:pauseFocus, resume:resumeFocus, finish:()=>finishFocus(false), discard:discardFocus, full:enterFull, unfull:()=>{ exitFull(); render(); },
+       next:()=>{ setActive(null); startFocus({label:"",todoId:""}); }, settings:focusSettingsSheet,
+       distract:()=>{ const x=fActive(); if(x){ setActive({...x, distractions:(x.distractions||0)+1}); render(); } } }[a]||(()=>{}))(); return; }
+  const m=e.target.closest("[data-fmin]"); if(m){ FS.mins=+m.dataset.fmin; render(); return; }
+  const md=e.target.closest("[data-fmode]"); if(md){ FS.mode=md.dataset.fmode; render(); return; }
+  const td=e.target.closest("[data-ftodo]"); if(td){ const id=td.dataset.ftodo; if(FS.todoId===id){ FS.todoId=""; FS.label=""; } else { FS.todoId=id; FS.label=(S.todos[id]||{}).title||""; } render(); return; }
+  const wk=e.target.closest("[data-fwk]"); if(wk){ FS.week=addDays(FS.week||weekStart(todayKey()),+wk.dataset.fwk); render(); return; }
+  const dl=e.target.closest("[data-fdel]"); if(dl){ const id=dl.dataset.fdel, o=delDoc("focus",id), b=S.schedule["focus-"+id]; if(b) delDoc("schedule","focus-"+id);
+    toast("Session deleted", ()=>{ setDoc("focus",o); if(b) setDoc("schedule",b); }); return; }
+  const fs=e.target.closest("[data-fstart]"); if(fs){ startFocus({}); location.hash="focus"; return; }
+  const ch=e.target.closest("#fchip"); if(ch){ location.hash="focus"; return; }
+});
+document.addEventListener("keydown", e => { if(current==="focus" && e.key===" " && !/INPUT|TEXTAREA|SELECT|BUTTON/.test((document.activeElement||{}).tagName||"") && !$(".scrim")){ const a=fActive(); if(a){ e.preventDefault(); a.pausedAt?resumeFocus():pauseFocus(); } } });
+
+function updateChip(a){
+  let c=$("#fchip");
+  if(!a || current==="focus"){ if(c) c.remove(); document.title=a?`${a.mode==="stopwatch"?mmss(fElapsed(a)):mmss(fRemain(a))} · ${a.phase==="break"?"Break":"Focus"}`:BASE_TITLE; return; }
+  if(!c){ c=document.createElement("button"); c.id="fchip"; c.className="fchip"; document.body.append(c); }
+  const t=a.mode==="stopwatch"?mmss(fElapsed(a)):mmss(fRemain(a));
+  c.innerHTML=`<span class="fchip-dot ${a.pausedAt?"p":""} ${a.phase==="break"?"b":""}"></span>${a.phase==="break"?"Break":"Focus"} ${t}`;
+  document.title=`${t} · ${a.phase==="break"?"Break":"Focus"}`;
+}
+function fTick(){
+  if(!SESSION) return; const a=fActive(); updateChip(a); if(!a) return;
+  if(a.mode!=="stopwatch" && !a.pausedAt && fRemain(a)<=0){ finishFocus(true); return; }
+  { const ct=$("#fcard-time"); if(ct) ct.textContent=a.mode==="stopwatch"?mmss(fElapsed(a)):mmss(fRemain(a)); }
+  if(current==="focus"){ const t=$("#fc-time"); if(t) t.textContent=a.mode==="stopwatch"?mmss(fElapsed(a)):mmss(fRemain(a));
+    const r=$("#fc-arc"); if(r){ const C=+r.dataset.c, el=fElapsed(a), fr=a.mode==="stopwatch"?(el%3600000)/3600000:Math.min(1,el/(a.planned*60000)); r.setAttribute("stroke-dasharray",`${(C*fr).toFixed(1)} ${C.toFixed(1)}`); } }
+}
+setInterval(fTick, 1000);
+document.addEventListener("visibilitychange", fTick);
+function groupRecent(list,row){ let out="", last=null; list.forEach(x=>{ if(x.date!==last){ out+=`<div class="group-h">${esc(fmtDay(x.date))} · ${fmtMins(focusMinsOn(x.date))}</div>`; last=x.date; } out+=row(x); }); return out; }
+function focusCard(){
+  const a=fActive(), fs=fset(), k=todayKey(), ss=sessionsOn(k), mins=focusMinsOn(k);
+  return `<section class="card"><div class="card-h"><h2>Focus</h2><button class="link" data-go="focus">Open Focus</button></div>
+    ${a?`<div class="row between"><div><div class="eyebrow">${a.phase==="break"?"On a break":a.pausedAt?"Paused":"Running now"}</div><div class="big" id="fcard-time">${a.mode==="stopwatch"?mmss(fElapsed(a)):mmss(fRemain(a))}</div></div><button class="btn sm" data-go="focus">Go to timer</button></div>`
+      :`<div class="row between"><div><div class="eyebrow">Today</div><div class="big">${fmtMins(mins)}</div><span class="tiny muted">${ss.length} of ${fs.goal} sessions</span></div><button class="btn sm" data-fstart>▶ Start ${fs.len} min</button></div>`}
+    <div class="fdots">${[...Array(Math.max(fs.goal,ss.length))].map((_,i)=>`<i class="fdot ${i<ss.length?"on":""}"></i>`).join("")}</div></section>`;
+}
+
 function bootError(title, detail){
   $("#app").hidden=true; const l=$("#login"); l.hidden=false;
   l.innerHTML=`<div class="login"><section class="card"><img class="logo" src="/icons/icon-192.png" alt=""><h1>abhiOS</h1><p><strong>${esc(title)}</strong></p><p class="small muted mt0">${esc(detail)}</p><button class="btn ghost sm" onclick="location.reload()">Try again</button></section></div>`;
