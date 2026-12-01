@@ -19,6 +19,7 @@ export default async function handler(req, res) {
   await tg("setMyCommands", { commands: [
     { command: "today", description: "Today's plan, tasks and numbers" }, { command: "tasks", description: "Today's to-dos (reply done 1 to tick)" },
     { command: "money", description: "Spent today and this month" }, { command: "backlog", description: "Unfinished tasks from earlier days" },
+    { command: "week", description: "This week's report" }, { command: "month", description: "This month's report" },
     { command: "undo", description: "Undo the last thing saved" }, { command: "help", description: "What you can send" } ] });
   const code = randomBytes(12).toString("hex");
   await st.set("telegram/code", { code, exp: Date.now() + 15 * 60 * 1000 });

@@ -161,3 +161,45 @@ export async function todaySummary(st, now, opts = {}) {
   return { text: L.join("\n"), openIds: open.slice(0, 8).map(t => t.id) };
 }
 export const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// Weekly / monthly report for Telegram, from the same docs the app reads.
+export const weekStartOf = k => { const [y, m, d] = k.split("-").map(Number); const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; return addDays(k, -wd); };
+export async function periodReport(st, from, to, title) {
+  const [s, days, money, todos, focus, sched, journal] = await Promise.all([st.settings(), st.coll("days"), st.coll("money"), st.coll("todos"), st.coll("focus"), st.coll("schedule"), st.coll("journal")]);
+  const inR = k => k && k >= from && k <= to, avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  let n = 0; for (let k = from; k <= to; k = addDays(k, 1)) n++;
+  const ds = days.filter(d => inR(d.date)), toM = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ""); return m ? +m[1] * 60 + +m[2] : null; };
+  const sl = ds.map(d => d.bed && d.wake ? ((toM(d.wake) - toM(d.bed) + 1440) % 1440) : num(d.sleep) * 60).filter(Boolean);
+  const water = ds.map(d => num(d.water)), steps = ds.map(d => num(d.steps)).filter(Boolean), moods = ds.map(d => num(d.mood)).filter(Boolean);
+  const gym = ds.filter(d => (d.gym || []).length || (d.habits || {})["h-gym"]).length;
+  const ex = money.filter(m => inR(m.date) && m.kind === "expense"), spent = ex.reduce((a, m) => a + num(m.amount), 0);
+  const recv = money.filter(m => inR(m.date) && m.kind === "income").reduce((a, m) => a + num(m.amount), 0);
+  const pfrom = addDays(from, -n), prev = money.filter(m => m.kind === "expense" && m.date >= pfrom && m.date < from).reduce((a, m) => a + num(m.amount), 0);
+  const byTag = {}; ex.forEach(m => { const ts = (m.tags || []).length ? m.tags : ["_none"]; ts.forEach(t => byTag[t] = (byTag[t] || 0) + num(m.amount)); });
+  const tagName = id => id === "_none" ? "Untagged" : ((s.tags.find(t => t.id === id) || {}).name || id);
+  const done = todos.filter(t => t.done && inR(t.doneDay)), pts = done.reduce((a, t) => a + (PTS[t.priority || "medium"] || 10), 0);
+  const fm = focus.filter(f => inR(f.date)).reduce((a, f) => a + num(f.mins), 0);
+  const bl = sched.filter(b => inR(b.date)), meet = bl.filter(b => b.type === "Meeting").length;
+  const jd = journal.filter(j => inR(j.date) && (j.text || "").trim()).length;
+  const habits = s.habits.map(h => ({ name: h.name, n: ds.filter(d => (d.habits || {})[h.id]).length }));
+  const L = [`📊 <b>${esc(title)}</b>`, `<i>${fmtDay(from)} – ${fmtDay(to)}</i>`, ""];
+  L.push(`😴 Sleep ${sl.length ? fmtDur(Math.round(avg(sl))) + " avg" : "not logged"}${moods.length ? ` · mood ${avg(moods).toFixed(1)}/5` : ""}`);
+  L.push(`💧 ${avg(water).toFixed(1)} bottles a day · 👟 ${steps.length ? Math.round(avg(steps)).toLocaleString("en-IN") + " steps a day" : "no steps"} · 🏋️ gym ${gym} ${gym === 1 ? "day" : "days"}`);
+  L.push(`💸 Spent ${rs(spent)}${prev ? ` (${spent >= prev ? "+" : "−"}${Math.abs(Math.round((spent / prev - 1) * 100))}% vs before)` : ""}${recv ? ` · received ${rs(recv)}` : ""}`);
+  Object.entries(byTag).sort((a, b) => b[1] - a[1]).slice(0, 3).forEach(([id, v]) => L.push(`   • ${esc(tagName(id))} ${rs(v)}`));
+  L.push(`✅ ${done.length} tasks done · ${pts} pts · ⏱ focus ${fmtDur(Math.round(fm))}`);
+  L.push(`📅 ${bl.filter(b => b.done).length}/${bl.length} schedule blocks done${meet ? ` · ${meet} ${meet === 1 ? "meeting" : "meetings"}` : ""} · 📓 journal ${jd} ${jd === 1 ? "day" : "days"}`);
+  const hb = habits.filter(h => h.n).map(h => `${esc(h.name)} ${h.n}/${n}`); if (hb.length) L.push(`🔁 ${hb.join(" · ")}`);
+  L.push("", "Full report with charts: open abhiOS → Today → Reports.");
+  return L.join("\n");
+}
+export async function lastWeekReport(st, now, thisWeek) {
+  const ws = thisWeek ? weekStartOf(now.day) : addDays(weekStartOf(now.day), -7);
+  return periodReport(st, ws, addDays(ws, 6), thisWeek ? "This week so far" : "Last week");
+}
+export async function monthReport(st, now, last) {
+  const [y, m] = now.day.split("-").map(Number), d = new Date(Date.UTC(y, m - 1 - (last ? 1 : 0), 1));
+  const from = d.toISOString().slice(0, 10), to = addDays(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10), -1);
+  const name = d.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  return periodReport(st, from, last ? to : (to < now.day ? to : now.day), `${name}${last ? "" : " so far"}`);
+}

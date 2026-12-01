@@ -2,6 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readBody, send, admin } from "./_lib/util.js";
 import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
+import { lastWeekReport, monthReport } from "./_lib/abhi.js";
 import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
 
 const HELP = `<b>Just type what happened</b>, like a chat:
@@ -15,6 +16,7 @@ const HELP = `<b>Just type what happened</b>, like a chat:
 <b>Ask or do</b>
 • <code>today</code> · <code>tasks</code> · <code>done 2</code> · <code>backlog</code>
 • <code>money</code> (spent today and this month)
+• <code>week</code> · <code>last week</code> · <code>month</code> · <code>last month</code> for reports
 • <code>sleeping</code> when you go to bed, <code>awake</code> when you get up
 • <code>undo</code> takes back the last thing I saved`;
 
@@ -38,6 +40,10 @@ async function handle(upd) {
   const st = store(userId), now = localNow(TZ), l = text.toLowerCase().replace(/[?.!]+$/, "").trim();
 
   if (/^\/?help$/.test(l)) return sendTo(chatId, HELP);
+  if (/^\/?(week|weekly|this week|report|weekly report)$/.test(l)) return sendTo(chatId, await lastWeekReport(st, now, true));
+  if (/^\/?(last week)$/.test(l)) return sendTo(chatId, await lastWeekReport(st, now, false));
+  if (/^\/?(month|monthly|this month|monthly report)$/.test(l)) return sendTo(chatId, await monthReport(st, now, false));
+  if (/^\/?(last month)$/.test(l)) return sendTo(chatId, await monthReport(st, now, true));
   if (/^\/?(today|summary|my day|what'?s (on )?today|plan)$/.test(l)) { const s = await todaySummary(st, now); await saveState(st, { openIds: s.openIds }); return sendTo(chatId, s.text); }
   if (/^\/?(tasks?|to-?dos?|list)$/.test(l)) return listTasks(st, chatId, now);
   if (/^\/?backlog$/.test(l)) return listBacklog(st, chatId, now);

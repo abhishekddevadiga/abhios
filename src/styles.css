@@ -588,3 +588,30 @@ details.tf-d[open]>summary{margin-bottom:10px}
 @media (prefers-reduced-motion:reduce){.ptspop,.confetti{display:none}}
 .seg{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.seg::-webkit-scrollbar{display:none}.seg>button{flex:none;white-space:nowrap}
 .tbody{flex-wrap:wrap}.tpts{align-self:flex-start;margin-top:5px}
+
+/* ---------- schedule: last 3 days ---------- */
+.past3{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:760px){.past3{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.pday{gap:10px}
+.tbar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--sunk);gap:2px}
+.tbar i{display:block;height:100%;min-width:4px}
+.plist{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow:auto;-webkit-overflow-scrolling:touch}
+.pl{display:flex;align-items:center;gap:8px;padding:7px 4px;border-radius:10px;cursor:pointer;font-size:14px;min-height:36px}
+.pl:active{background:var(--sunk)}
+.pl .t{width:64px;flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pl>i{width:4px;height:18px;border-radius:2px;flex:none}
+.pl .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- reports ---------- */
+.rp-bar{width:80px;flex:none}
+.rp-dl{gap:8px;margin-top:4px}
+.card.night .rp-dl .btn.ghost{color:inherit;border-color:color-mix(in srgb,currentColor 30%,transparent)}
+.rp-sub{margin:-4px 0 0;text-align:center}
+@media print{
+  nav.tabs,.fab,#status,.seg,.rp-nav button,.head-row .icon-btn,.rp-dl,#wk-ai,.rp-year,.toast{display:none!important}
+  body{background:#fff!important}
+  .wrap{padding:0!important;max-width:none!important}
+  .card{break-inside:avoid;box-shadow:none!important;border:1px solid #ddd}
+  .grid{display:block!important} .grid>.card{margin-bottom:10px}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}

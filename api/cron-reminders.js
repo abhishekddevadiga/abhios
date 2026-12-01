@@ -4,7 +4,7 @@
 import { admin, send, fail } from "./_lib/util.js";
 import { pushReady, pushToUser } from "./_lib/push.js";
 import { tgReady, sendTo, linkedChats } from "./_lib/telegram.js";
-import { store, todaySummary, localNow, fmtTime, esc } from "./_lib/abhi.js";
+import { store, todaySummary, localNow, fmtTime, esc, weekStartOf, lastWeekReport, monthReport } from "./_lib/abhi.js";
 
 const WINDOW_MIN = 10, BRIEF_MIN = 8 * 60;
 const toMin = hm => { const m = /^(\d{1,2}):(\d{2})/.exec(hm || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -28,6 +28,12 @@ export default async function handler(req, res) {
       const st = store(uid), s = await todaySummary(st, now, { morning: true });
       const cur = (await st.get("telegram/state")) || {}; await st.set("telegram/state", { ...cur, openIds: s.openIds });
       await sendTo(u.chatId, s.text); total++;
+    }
+    // Sunday 8 PM: this week's report. 1st of the month, 9 AM: last month's report.
+    if (u.chatId && u.brief) {
+      const dow = new Date(now.day + "T00:00:00Z").getUTCDay();
+      if (dow === 0 && now.min >= 20 * 60 && now.min < 20 * 60 + 15 && await once(`week@${weekStartOf(now.day)}`)) { await sendTo(u.chatId, await lastWeekReport(store(uid), now, true)); total++; }
+      if (now.day.endsWith("-01") && now.min >= 9 * 60 && now.min < 9 * 60 + 15 && await once(`month@${now.day.slice(0, 7)}`)) { await sendTo(u.chatId, await monthReport(store(uid), now, true)); total++; }
     }
     const [{ data: todos }, { data: blocks }] = await Promise.all([
       db.from("docs").select("path, data").eq("user_id", uid).eq("coll", "todos").eq("data->>due", now.day).eq("data->>done", "false"),

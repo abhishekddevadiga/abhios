@@ -250,7 +250,7 @@ const picked = (root, sel) => $$(sel+" [aria-pressed=true]", root).map(b=>b.data
 
 /* ================= routing ================= */
 const views = {}; let current = "today";
-const sub = { fitness:"overview", money:"home", todos:"today" };
+const sub = { fitness:"overview", money:"home", todos:"today", week:"week" };
 function route(){
   const h=(location.hash||"").slice(1); current = views[h] ? h : "today";
   $$("nav.tabs a").forEach(a=>{ if(a.dataset.tab===(current==="habits"||current==="week"?"today":current)) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
@@ -343,7 +343,7 @@ $("#fab").onclick = () => sheet("Log something", `<div class="qa">
   <button data-q="water">${ICONS.water}+1 water</button><button data-q="meal">${ICONS.meal}Meal</button><button data-q="gym">${ICONS.gym}Gym set</button>
   <button data-q="spend">${ICONS.money}Spent</button><button data-q="recv">${ICONS.money}Received</button><button data-q="todo">${ICONS.todo}To-do</button>
   <button data-q="weight">${ICONS.weight}Weight</button><button data-q="steps">${ICONS.steps}Steps</button><button data-q="blk">${ICONS.cal}Schedule</button>
-  <button data-q="habits">${ICONS.todo}Habits</button><button data-q="journal">${ICONS.book}Journal</button><button data-q="week">${ICONS.cal}Weekly report</button></div>`, (root, close) => {
+  <button data-q="habits">${ICONS.todo}Habits</button><button data-q="journal">${ICONS.book}Journal</button><button data-q="week">${ICONS.cal}Reports</button></div>`, (root, close) => {
   root.onclick = e => { const b=e.target.closest("[data-q]"); if(!b) return; close();
     const q=b.dataset.q;
     if(q==="water"){ mutDay(todayKey(), d=>d.water=num(d.water)+1); toast("+1 bottle of water"); }
@@ -737,7 +737,7 @@ function doneLine(k){
 function scoreMini(k){
   const sc=dayScore(k)||{score:0,v:{}}, y=dayScore(addDays(k,-1));
   const low=Object.keys(SCORE_W).filter(p=>(sc.v[p]||0)<0.5).map(p=>SCORE_LABEL[p]).slice(0,3);
-  return `<section class="card"><div class="card-h"><h2>Life score</h2><button class="link" data-go="week">Weekly report</button></div>
+  return `<section class="card"><div class="card-h"><h2>Life score</h2><button class="link" data-go="week">Reports</button></div>
     <div class="row" style="flex-wrap:nowrap;gap:14px;align-items:center">${ring(sc.score, String(sc.score), "of 100", 96, scoreColor(sc.score))}
     <div class="stack" style="gap:4px;min-width:0"><span class="small">${y?`Yesterday ${y.score}`:"Builds as you log your day."}</span>${low.length?`<span class="tiny muted">Room to grow: ${esc(low.join(", "))}</span>`:`<span class="tiny muted">Strong day so far.</span>`}</div></div></section>`;
 }
@@ -1117,6 +1117,20 @@ function blockSheet(id, preset={}){
     }
   });
 }
+const blkMins = b => { const a=toMin(b.start), z=toMin(b.end); if(a==null||z==null) return 0; return (z-a+1440)%1440; };
+function pastDays(){
+  const t=todayKey();
+  const cards=[1,2,3].map(i=>{ const k=addDays(t,-i), bl=blocksOn(k), done=bl.filter(b=>b.done).length, byType={};
+    bl.forEach(b=>{ const m=blkMins(b); if(m) byType[b.type||"Other"]=(byType[b.type||"Other"]||0)+m; });
+    const tot=Object.values(byType).reduce((a,m)=>a+m,0), types=Object.entries(byType).sort((a,b)=>b[1]-a[1]);
+    const fm=focusMinsOn(k), td=Object.values(S.todos).filter(x=>x.done&&x.doneDay===k).length;
+    return `<section class="card pday"><div class="card-h"><div class="stack" style="gap:0"><h2>${esc(dayLabel(k))}</h2><span class="tiny muted">${esc(parseKey(k).toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"short"}))}</span></div><button class="btn ghost sm" data-scd="${k}">Open</button></div>
+      ${tot?`<div class="tbar" aria-label="Time by type">${types.map(([ty,m])=>`<i style="flex:${m};background:${esc(typeColor(ty))}" title="${esc(ty)} ${fmtMins(m)}"></i>`).join("")}</div>
+      <div class="row tiny" style="gap:4px 12px">${types.map(([ty,m])=>`<span class="tagdot"><i style="background:${esc(typeColor(ty))}"></i>${esc(ty)} ${fmtMins(m)}</span>`).join("")}</div>`:""}
+      <div class="row tiny muted" style="gap:4px 12px"><span>${bl.length?`${done}/${bl.length} blocks done`:"Nothing logged"}</span>${fm?`<span>Focus ${fmtMins(fm)}</span>`:""}${td?`<span>${td} ${td===1?"task":"tasks"} done</span>`:""}</div>
+      ${bl.length?`<div class="plist">${bl.map(b=>`<div class="pl" data-act="blk:${esc(b.id)}"><span class="t">${b.start?esc(fmtTime(b.start)):"–"}</span><i style="background:${esc(b.type?typeColor(b.type):"#8A9794")}"></i><span class="grow ${b.done?"":"muted"}">${esc(b.title)}</span>${b.end&&blkMins(b)?`<span class="tiny muted">${fmtMins(blkMins(b))}</span>`:""}</div>`).join("")}</div>`:`<button class="btn ghost sm" data-scd="${k}">Log what you did</button>`}</section>`; }).join("");
+  return `<div class="card-h" style="margin:22px 2px 10px"><h2>Last 3 days</h2><span class="tiny muted">What you actually did</span></div><div class="past3">${cards}</div>`;
+}
 views.schedule = { html(){
   const k=SC.date, t=todayKey(), bl=blocksOn(k), done=bl.filter(b=>b.done).length;
   const d0=parseKey(k), mon=addDays(k,-((d0.getDay()+6)%7));
@@ -1139,7 +1153,8 @@ views.schedule = { html(){
     ${gcalBar()}
     <form class="stack" id="scq" autocomplete="off"><input type="text" id="scq-title" placeholder="Quick add: meeting, task, what you did"><div class="row" style="flex-wrap:nowrap"><input type="time" id="scq-t" aria-label="Start time (optional)" style="flex:1"><button class="btn">Add</button></div></form>
     ${bl.length?`<div class="list">${list}</div>`:`<p class="empty">${k<t?"Log what you did on this day.":"Plan meetings, work blocks, gym or anything else. Tick each one when it's done."}</p>`}</section>
-  </div>`;
+  </div>
+  ${pastDays()}`;
 }, after(){
   const di=$("#sc-date"); if(di) di.onchange=()=>{ if(di.value){ SC.date=di.value; render(); } };
   const f=$("#scq"); if(f) f.onsubmit=e=>{ e.preventDefault(); const title=$("#scq-title").value.trim(); if(!title){ $("#scq-title").focus(); return; }
@@ -1255,7 +1270,7 @@ function scoreColor(s){ return s==null?"var(--sunk)":s>=75?"var(--good)":s>=50?"
 function scoreCard(k){
   const sc=dayScore(k)||{score:0,v:{}}, y=dayScore(addDays(k,-1));
   const parts=Object.keys(SCORE_W).map(p=>`<div class="sp"><span class="tiny">${SCORE_LABEL[p]}</span><span class="bar"><i style="width:${Math.round((sc.v[p]||0)*100)}%"></i></span></div>`).join("");
-  return `<section class="card"><div class="card-h"><h2>Life score</h2><button class="link" data-go="week">Weekly report</button></div>
+  return `<section class="card"><div class="card-h"><h2>Life score</h2><button class="link" data-go="week">Reports</button></div>
     <div class="row" style="flex-wrap:nowrap;gap:16px;align-items:center">${ring(sc.score, String(sc.score), "of 100", 128, scoreColor(sc.score))}
     <div class="stack" style="gap:6px;flex:1;min-width:0">${parts}</div></div>
     <span class="tiny muted">${y?`Yesterday ${y.score}. `:""}Water, steps, food, habits, gym, to-dos, sleep and focus all count.</span></section>`;
@@ -1342,61 +1357,156 @@ ${dayContext(k)}`,{modelTier:"quick",cache:false}); entry=text.trim(); }
   });
 }
 
-/* ================= WEEKLY REPORT ================= */
-const WK = { start: null };
+/* ================= REPORTS (week + month) ================= */
+const WK = { start: null, month: null };
 const weekStart = k => addDays(k,-((parseKey(k).getDay()+6)%7));
-function weekStats(ws){
-  const ks=[...Array(7)].map((_,i)=>addDays(ws,i)).filter(k=>k<=todayKey()), hs=settings().habits;
-  const scores=ks.map(k=>dayScore(k)), got=scores.filter(Boolean);
-  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
-  const sl=ks.map(k=>num(day(k).sleep)).filter(Boolean), md=ks.map(k=>num(day(k).mood)).filter(Boolean);
-  const money=Object.values(S.money).filter(m=>m.date>=ws&&m.date<=addDays(ws,6));
-  const spent=money.filter(m=>m.kind==="expense").reduce((a,m)=>a+num(m.amount),0);
-  const pws=addDays(ws,-7), prevSpent=Object.values(S.money).filter(m=>m.kind==="expense"&&m.date>=pws&&m.date<ws).reduce((a,m)=>a+num(m.amount),0);
-  const byTag={}; money.filter(m=>m.kind==="expense").forEach(m=>{ const ts=(m.tags||[]).length?m.tags:["_none"]; ts.forEach(t=>byTag[t]=(byTag[t]||0)+num(m.amount)); });
+function periodStats(from,to){
+  const t=todayKey(), last=to<t?to:t, all=[], ks=[];
+  for(let k=from;k<=to;k=addDays(k,1)){ all.push(k); if(k<=last) ks.push(k); }
+  const inR = k => k && k>=from && k<=to, avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0, hs=settings().habits, g=settings().goals;
+  const scores=ks.map(k=>dayScore(k)), got=ks.map((k,i)=>({k,s:scores[i]})).filter(x=>x.s);
+  const best=got.length?got.reduce((a,b)=>b.s.score>a.s.score?b:a):null, worst=got.length?got.reduce((a,b)=>b.s.score<a.s.score?b:a):null;
+  const sl=ks.map(k=>({k,m:sleepMins(day(k))})).filter(x=>x.m), bedK=ks.filter(k=>day(k).bed), wakeK=ks.filter(k=>day(k).wake);
+  const md=ks.map(k=>num(day(k).mood)).filter(Boolean);
+  const wat=ks.map(k=>num(day(k).water)), stp=ks.map(k=>num(day(k).steps)).filter(Boolean);
+  const food=ks.map(k=>foodTotals(k)).filter(f=>f.kcal);
+  const wts=weights().filter(w=>inR(w.date));
+  const money=Object.values(S.money).filter(m=>inR(m.date)), ex=money.filter(m=>m.kind==="expense");
+  const spent=ex.reduce((a,m)=>a+num(m.amount),0), recv=money.filter(m=>m.kind==="income").reduce((a,m)=>a+num(m.amount),0);
+  const pfrom=addDays(from,-all.length), prevSpent=Object.values(S.money).filter(m=>m.kind==="expense"&&m.date>=pfrom&&m.date<from).reduce((a,m)=>a+num(m.amount),0);
+  const byTag={}; ex.forEach(m=>{ const ts=(m.tags||[]).length?m.tags:["_none"]; ts.forEach(x=>byTag[x]=(byTag[x]||0)+num(m.amount)); });
+  const bigSpend=ex.slice().sort((a,b)=>num(b.amount)-num(a.amount))[0]||null;
   const gymDays=ks.filter(k=>(day(k).gym||[]).length||habitDone(k,"h-gym")).length;
-  const prs=[]; settings().exercises.forEach(x=>{ const pr=exPR(x.id); if(pr&&pr.date>=ws&&pr.date<=addDays(ws,6)) prs.push(`${x.name} ${num(pr.kg)} kg × ${num(pr.reps)}`); });
-  const tasksDone=Object.values(S.todos).filter(t=>t.done&&t.doneDay>=ws&&t.doneDay<=addDays(ws,6)).length;
-  const overdue=Object.values(S.todos).filter(t=>!t.done&&t.due&&t.due<todayKey()).length;
-  const habit=hs.map(h=>({name:h.name,n:ks.filter(k=>habitDone(k,h.id)).length}));
-  return {ks, scores, avgScore:Math.round(avg(got.map(s=>s.score))), sleep:avg(sl), mood:avg(md), steps:avg(ks.map(k=>num(day(k).steps))), water:avg(ks.map(k=>num(day(k).water))),
-    kcal:avg(ks.map(k=>foodTotals(k).kcal).filter(Boolean)), spent, prevSpent, byTag, gymDays, prs, tasksDone, overdue, habit, days:ks.length, focusMins:ks.reduce((x,k)=>x+focusMinsOn(k),0), focusSessions:ks.reduce((x,k)=>x+sessionsOn(k).length,0)};
+  const prs=[]; settings().exercises.forEach(x=>{ const pr=exPR(x.id); if(pr&&inR(pr.date)) prs.push(`${x.name} ${num(pr.kg)} kg × ${num(pr.reps)}`); });
+  const done=Object.values(S.todos).filter(x=>x.done&&inR(x.doneDay));
+  const overdue=Object.values(S.todos).filter(x=>!x.done&&x.due&&x.due<t).length;
+  const habit=hs.map(h=>({id:h.id,name:h.name,n:ks.filter(k=>habitDone(k,h.id)).length}));
+  const fs=ks.flatMap(k=>sessionsOn(k)), byLabel={}; fs.forEach(f=>{ const l=(f.label||"").trim()||"No label"; byLabel[l]=(byLabel[l]||0)+num(f.mins); });
+  const bl=Object.values(S.schedule).filter(b=>inR(b.date)&&b.date<=last), byType={}; bl.forEach(b=>{ const m=blkMins(b); if(m) byType[b.type||"Other"]=(byType[b.type||"Other"]||0)+m; });
+  const jn=ks.map(k=>jText(k)).filter(x=>x.trim());
+  return {from, to, all, ks, scores, days:ks.length, avgScore:Math.round(avg(got.map(x=>x.s.score))), best, worst,
+    sleep:avg(sl.map(x=>x.m))/60, sleepNights:sl.length, longest:sl.length?sl.reduce((a,b)=>b.m>a.m?b:a):null, shortest:sl.length?sl.reduce((a,b)=>b.m<a.m?b:a):null,
+    bed:bedK.length?fromMin(avg(bedK.map(k=>off20(day(k).bed)))+1200):null, wake:wakeK.length?fromMin(avg(wakeK.map(k=>off20(day(k).wake)))+1200):null,
+    mood:avg(md), moodDays:md.length, water:avg(wat), waterFull:wat.filter(w=>w>=(g.water||4)).length, steps:avg(stp), stepDays:stp.length,
+    kcal:avg(food.map(f=>f.kcal)), protein:avg(food.map(f=>f.protein)), foodDays:food.length,
+    wStart:wts[0]||null, wEnd:wts[wts.length-1]||null,
+    spent, recv, prevSpent, byTag, bigSpend, entries:money.length, gymDays, prs,
+    tasksDone:done.length, points:done.reduce((a,x)=>a+tPts(x),0), fromBacklog:done.filter(x=>x.wasBacklog).length,
+    proDone:done.filter(x=>x.type==="Professional").length, overdue, habit,
+    focusMins:fs.reduce((a,f)=>a+num(f.mins),0), focusSessions:fs.length, byLabel,
+    blocks:bl.length, blocksDone:bl.filter(b=>b.done).length, meetings:bl.filter(b=>b.type==="Meeting").length, byType,
+    journalDays:jn.length, journalWords:jn.reduce((a,x)=>a+words(x),0)};
+}
+function weekStats(ws){ return periodStats(ws, addDays(ws,6)); }
+function rpRange(){
+  const t=todayKey(); if(!WK.start) WK.start=weekStart(t); if(!WK.month) WK.month=monthOf(t);
+  if(sub.week==="month"){ const from=WK.month+"-01"; return {isM:true, from, to:addDays(shiftMonth(WK.month,1)+"-01",-1), key:WK.month, cur:WK.month===monthOf(t),
+    label:fmtMonth(WK.month), notesKey:"monthNotes"}; }
+  const ws=WK.start; return {isM:false, from:ws, to:addDays(ws,6), key:ws, cur:ws===weekStart(t), label:ws===weekStart(t)?"This week":fmtShort(ws)+" – "+fmtShort(addDays(ws,6)), notesKey:"weekNotes"};
+}
+const pct = (a,b) => b?`${a>=b?"+":"−"}${Math.abs(Math.round((a/b-1)*100))}%`:"";
+function rpSlipsWins(st, r){
+  const slipped=[], wins=[], g=settings().goals, half=Math.ceil(st.days/2);
+  st.habit.filter(h=>h.n<half).forEach(h=>slipped.push(`${h.name}: ${h.n} of ${st.days} ${st.days===1?"day":"days"}`));
+  st.habit.filter(h=>st.days>=3&&h.n>=Math.ceil(st.days*.8)).forEach(h=>wins.push(`${h.name}: ${h.n} of ${st.days} ${st.days===1?"day":"days"}`));
+  if(st.sleep&&st.sleep<6.5) slipped.push(`Sleep averaged ${fmtDur(Math.round(st.sleep*60))}`); else if(st.sleep>=7) wins.push(`Sleep averaged ${fmtDur(Math.round(st.sleep*60))}`);
+  if(st.overdue) slipped.push(`${st.overdue} overdue ${st.overdue===1?"task":"tasks"} right now`);
+  if(st.prevSpent&&st.spent>st.prevSpent*1.25) slipped.push(`Spending up ${pct(st.spent,st.prevSpent)} on last ${r.isM?"month":"week"}`);
+  if(st.prevSpent&&st.spent<st.prevSpent*.85) wins.push(`Spending down ${pct(st.spent,st.prevSpent).slice(1)} on last ${r.isM?"month":"week"}`);
+  if(st.days&&st.waterFull>=Math.ceil(st.days*.7)) wins.push(`Full body of water on ${st.waterFull} days`); else if(st.days>=3&&st.waterFull<half) slipped.push(`Water goal hit on only ${st.waterFull} of ${st.days} ${st.days===1?"day":"days"}`);
+  if(st.stepDays&&st.steps<(g.steps||8000)*.6) slipped.push(`Steps averaged ${n0(st.steps)}`);
+  if(st.prs.length) wins.push(`${st.prs.length} new gym ${st.prs.length===1?"best":"bests"}`);
+  if(st.tasksDone) wins.push(`${st.tasksDone} tasks done, ${st.points} pts${st.fromBacklog?`, ${st.fromBacklog} cleared from backlog`:""}`);
+  if(st.focusMins>=120) wins.push(`${fmtMins(st.focusMins)} of focused work`);
+  if(st.best&&st.best.s.score>=60) wins.push(`Best day: ${fmtDay(st.best.k)} (${st.best.s.score})`);
+  return {slipped, wins};
 }
 views.week = { html(){
-  const t=todayKey(); if(!WK.start) WK.start=weekStart(t); const ws=WK.start, we=addDays(ws,6), st=weekStats(ws);
-  const notes=(settings().weekNotes||{})[ws];
-  const slipped=[]; st.habit.filter(h=>h.n<Math.ceil(st.days/2)).forEach(h=>slipped.push(`${h.name}: ${h.n} of ${st.days} ${st.days===1?"day":"days"}`));
-  if(st.sleep&&st.sleep<6.5) slipped.push(`Sleep averaged ${st.sleep.toFixed(1)} h`); if(st.overdue) slipped.push(`${st.overdue} overdue ${st.overdue===1?"task":"tasks"}`);
-  if(st.prevSpent&&st.spent>st.prevSpent*1.25) slipped.push(`Spending up ${Math.round((st.spent/st.prevSpent-1)*100)}% on last week`);
-  const tags=Object.entries(st.byTag).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  const bars=[...Array(7)].map((_,i)=>addDays(ws,i)).map((k,i)=>{ const s=st.scores[i]; return `<div class="wb"><span class="tiny">${s?s.score:""}</span><i style="height:${s?Math.max(4,s.score):2}%;background:${scoreColor(s&&s.score)}"></i><span class="tiny muted">${parseKey(k).toLocaleDateString("en-IN",{weekday:"short"}).slice(0,2)}</span></div>`; }).join("");
+  const t=todayKey(), r=rpRange(), st=periodStats(r.from,r.to), notes=(settings()[r.notesKey]||{})[r.key];
+  const {slipped,wins}=rpSlipsWins(st,r), g=settings().goals;
+  const tags=Object.entries(st.byTag).sort((a,b)=>b[1]-a[1]).slice(0,6);
+  const n=st.all.length, bars=st.all.map((k,i)=>{ const s=k<=t?st.scores[i]:null, d=parseKey(k), lab=r.isM?(d.getDate()===1||d.getDate()%5===0?d.getDate():""):d.toLocaleDateString("en-IN",{weekday:"short"}).slice(0,2);
+    return `<div class="wb"><span class="tiny">${!r.isM&&s?s.score:""}</span><i style="height:${s?Math.max(4,s.score):2}%;background:${scoreColor(s&&s.score)}" title="${esc(fmtDay(k))}: ${s?s.score:"no data"}"></i><span class="tiny muted">${lab}</span></div>`; }).join("");
   const tile=(l,v)=>`<div class="tile"><span class="eyebrow">${l}</span><span class="v">${v}</span></div>`;
-  return header("Weekly report", `${fmtShort(ws)} – ${fmtShort(we)}`, null, null, `<button class="icon-btn" data-go="today">‹ Today</button>`)+`
-  <div class="row between"><button class="icon-btn" data-wk="-7" aria-label="Previous week">‹ Prev</button><strong>${ws===weekStart(t)?"This week":esc(fmtShort(ws)+" – "+fmtShort(we))}</strong><button class="icon-btn" data-wk="7" aria-label="Next week" ${ws>=weekStart(t)?"disabled style=\"opacity:.35\"":""}>Next ›</button></div>
-  <div class="tiles">${tile("Avg score",st.avgScore||"–")}${tile("Avg sleep",st.sleep?st.sleep.toFixed(1)+"<small> h</small>":"–")}${tile("Avg steps",n0(st.steps))}${tile("Gym days",st.gymDays+"<small> / "+st.days+"</small>")}
-    ${tile("Spent",rs(st.spent)+(st.prevSpent?`<small> ${st.spent>=st.prevSpent?"+":"−"}${Math.abs(Math.round((st.spent/st.prevSpent-1)*100))}%</small>`:""))}${tile("Water / day",st.water.toFixed(1)+"<small> bottles</small>")}${tile("Tasks done",st.tasksDone)}${tile("Focus",fmtMins(st.focusMins)+`<small> · ${st.focusSessions} sessions</small>`)}${tile("Avg mood",st.mood?MOODS[Math.round(st.mood)-1][1]+"<small> "+st.mood.toFixed(1)+"</small>":"–")}</div>
+  const line=(l,v)=>`<div class="item"><span class="grow small">${l}</span><strong class="small">${v}</strong></div>`;
+  const types=Object.entries(st.byType).sort((a,b)=>b[1]-a[1]), labels=Object.entries(st.byLabel).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const wch=st.wStart&&st.wEnd&&st.wStart!==st.wEnd?num(st.wEnd.weight)-num(st.wStart.weight):null;
+  return header("Reports", r.isM?"Monthly report":"Weekly report", [["week","Week"],["month","Month"]], sub.week, `<button class="icon-btn" data-go="today">‹ Today</button>`)+`
+  <div class="row between rp-nav"><button class="icon-btn" data-wk="-1" aria-label="Previous">‹ Prev</button><strong>${esc(r.label)}</strong><button class="icon-btn" data-wk="1" aria-label="Next" ${r.cur?"disabled style=\"opacity:.35\"":""}>Next ›</button></div>
+  <p class="tiny muted mt0 rp-sub">${esc(fmtDay(r.from))} – ${esc(fmtDay(r.to))}${r.cur?` · ${st.days} ${st.days===1?"day":"days"} so far`:""}</p>
+  <div class="tiles">${tile("Life score",(st.avgScore||"–")+"<small> avg</small>")}${tile("Sleep",st.sleep?fmtDur(Math.round(st.sleep*60))+"<small> avg</small>":"–")}${tile("Mood",st.mood?MOODS[Math.round(st.mood)-1][1]+"<small> "+st.mood.toFixed(1)+"</small>":"–")}${tile("Water",st.water.toFixed(1)+`<small> / day · ${st.waterFull} full</small>`)}
+    ${tile("Steps",st.stepDays?n0(st.steps)+"<small> / day</small>":"–")}${tile("Gym",st.gymDays+"<small> / "+st.days+(st.days===1?" day":" days")+"</small>")}${tile("Spent",rs(st.spent)+(st.prevSpent?`<small> ${pct(st.spent,st.prevSpent)}</small>`:""))}${tile("Received",rs(st.recv))}
+    ${tile("Tasks done",st.tasksDone+`<small> · ${st.points} pts</small>`)}${tile("Focus",fmtMins(st.focusMins)+`<small> · ${st.focusSessions}</small>`)}${tile("Schedule",st.blocksDone+`<small> / ${st.blocks} done</small>`)}${tile("Journal",st.journalDays+(st.journalDays===1?"<small> day</small>":"<small> days</small>"))}</div>
   <div class="grid">
-  <section class="card night span2"><div class="card-h"><h2>Suggestions</h2>${SAMPLE?`<button class="btn sm" id="wk-ai">${notes?"Refresh":"Ask Claude"}</button>`:""}</div>
-    ${notes?`<div class="plan">${esc(notes)}</div>`:`<p class="empty">${SAMPLE?"Claude reads this week's numbers and gives you 3 honest, specific suggestions.":"Claude features aren't set up yet."}</p>`}</section>
-  <section class="card"><div class="card-h"><h2>Daily score</h2></div><div class="wbars">${bars}</div></section>
-  <section class="card"><div class="card-h"><h2>What slipped</h2></div>${slipped.length?`<div class="list">${slipped.map(s=>`<div class="item"><span class="grow small">${esc(s)}</span></div>`).join("")}</div>`:`<p class="empty">Nothing major. Good week.</p>`}</section>
-  <section class="card mint"><div class="card-h"><h2>Habits</h2></div><div class="list">${st.habit.map(h=>`<div class="item"><span class="grow small">${esc(h.name)}</span><span class="strip">${st.ks.map(k=>`<i class="${habitDone(k,(settings().habits.find(x=>x.name===h.name)||{}).id)?"on":""}"></i>`).join("")}</span><strong class="small">${h.n}/${st.days}</strong></div>`).join("")||`<p class="empty">No habits.</p>`}</div></section>
-  <section class="card peach"><div class="card-h"><h2>Spending by tag</h2></div>${tags.length?`<div class="list">${tags.map(([id,v])=>`<div class="item"><span class="grow">${id==="_none"?`<span class="tagdot">Untagged</span>`:tagLabel(id)}</span><strong class="small">${rs(v)}</strong></div>`).join("")}</div>`:`<p class="empty">No spending logged.</p>`}</section>
-  <section class="card"><div class="card-h"><h2>Gym</h2></div><p class="small mt0">${st.gymDays} ${st.gymDays===1?"day":"days"} trained.</p>${st.prs.length?`<div class="list">${st.prs.map(p=>`<div class="item"><span class="pill good">New best</span><span class="grow small">${esc(p)}</span></div>`).join("")}</div>`:""}</section>
-  <section class="card span2"><div class="card-h"><h2>Your year</h2><span class="tiny muted">Life score per day</span></div>${yearHeat()}</section>
+  <section class="card night span2"><div class="card-h"><h2>Claude's take</h2>${SAMPLE?`<button class="btn sm" id="wk-ai">${notes?"Refresh":"Write my summary"}</button>`:""}</div>
+    ${notes?`<div class="plan">${esc(notes)}</div>`:`<p class="empty">${SAMPLE?`Claude reads every number from this ${r.isM?"month":"week"} and writes a short summary, 3 suggestions and your biggest win.`:"Claude features aren't set up yet."}</p>`}
+    <div class="row rp-dl"><button class="btn ghost sm" id="rp-csv">Download CSV</button><button class="btn ghost sm" id="rp-pdf">Save as PDF</button><button class="btn ghost sm" id="rp-copy">Copy as text</button></div></section>
+  <section class="card span2"><div class="card-h"><h2>Daily life score</h2>${st.best?`<span class="tiny muted">Best ${esc(fmtShort(st.best.k))} · ${st.best.s.score}</span>`:""}</div><div class="wbars" style="grid-template-columns:repeat(${n},1fr);gap:${r.isM?3:8}px">${bars}</div></section>
+  <section class="card mint"><div class="card-h"><h2>Wins</h2></div>${wins.length?`<div class="list">${wins.map(x=>`<div class="item"><span class="grow small">✓ ${esc(x)}</span></div>`).join("")}</div>`:`<p class="empty">Log a few days to see wins here.</p>`}</section>
+  <section class="card peach"><div class="card-h"><h2>What slipped</h2></div>${slipped.length?`<div class="list">${slipped.map(x=>`<div class="item"><span class="grow small">${esc(x)}</span></div>`).join("")}</div>`:`<p class="empty">Nothing major. Good ${r.isM?"month":"week"}.</p>`}</section>
+  <section class="card"><div class="card-h"><h2>Sleep</h2><span class="tiny muted">${st.sleepNights} ${st.sleepNights===1?"night":"nights"} logged</span></div><div class="list">
+    ${line("Average",st.sleep?fmtDur(Math.round(st.sleep*60)):"–")}${line("Usual bedtime",st.bed?fmtTime(st.bed):"–")}${line("Usual wake-up",st.wake?fmtTime(st.wake):"–")}
+    ${st.longest?line(`Longest · ${esc(fmtShort(st.longest.k))}`,fmtDur(st.longest.m)):""}${st.shortest&&st.sleepNights>1?line(`Shortest · ${esc(fmtShort(st.shortest.k))}`,fmtDur(st.shortest.m)):""}</div></section>
+  <section class="card"><div class="card-h"><h2>Body & food</h2></div><div class="list">
+    ${line("Water a day",`${st.water.toFixed(1)} bottles`)}${line("Steps a day",st.stepDays?n0(st.steps):"–")}${line("Calories a day",st.foodDays?`${n0(st.kcal)} <span class="tiny muted">/ ${n0(g.kcal||2200)}</span>`:"–")}${line("Protein a day",st.foodDays?`${n0(st.protein)} g`:"–")}
+    ${line("Weight",st.wEnd?`${num(st.wEnd.weight)} kg${wch!=null?` <span class="tiny muted">${wch>0?"+":wch<0?"−":"±"}${Math.abs(wch).toFixed(1)}</span>`:""}`:"–")}${line("Gym days",`${st.gymDays} / ${st.days}`)}</div>
+    ${st.prs.length?`<div class="list">${st.prs.map(p=>`<div class="item"><span class="pill good">New best</span><span class="grow small">${esc(p)}</span></div>`).join("")}</div>`:""}</section>
+  <section class="card butter"><div class="card-h"><h2>Money</h2><span class="tiny muted">${st.entries} ${st.entries===1?"entry":"entries"}</span></div><div class="list">
+    ${line("Spent",rs(st.spent)+(st.prevSpent?` <span class="tiny muted">${pct(st.spent,st.prevSpent)} vs last ${r.isM?"month":"week"}</span>`:""))}${line("Received",rs(st.recv))}${line("Net",rs(st.recv-st.spent))}
+    ${st.bigSpend?line(`Biggest · ${esc((st.bigSpend.note||"").slice(0,28)||fmtShort(st.bigSpend.date))}`,rs(num(st.bigSpend.amount))):""}</div>
+    ${tags.length?`<span class="eyebrow">By tag</span><div class="list">${tags.map(([id,v])=>`<div class="item"><span class="grow">${id==="_none"?`<span class="tagdot">Untagged</span>`:tagLabel(id)}</span><span class="bar rp-bar"><i style="width:${Math.round(v/tags[0][1]*100)}%"></i></span><strong class="small">${rs(v)}</strong></div>`).join("")}</div>`:""}</section>
+  <section class="card"><div class="card-h"><h2>To-dos</h2></div><div class="list">
+    ${line("Done",`${st.tasksDone} <span class="tiny muted">${st.points} pts</span>`)}${line("Work / personal",`${st.proDone} / ${st.tasksDone-st.proDone}`)}${line("Cleared from backlog",st.fromBacklog)}${line("Overdue right now",st.overdue)}</div></section>
+  <section class="card sky"><div class="card-h"><h2>Time</h2><span class="tiny muted">${st.meetings} ${st.meetings===1?"meeting":"meetings"}</span></div>
+    ${types.length?`<div class="tbar">${types.map(([ty,m])=>`<i style="flex:${m};background:${esc(typeColor(ty))}"></i>`).join("")}</div><div class="list">${types.map(([ty,m])=>line(`<span class="tagdot"><i style="background:${esc(typeColor(ty))}"></i>${esc(ty)}</span>`,fmtMins(m))).join("")}</div>`:`<p class="empty">No timed blocks on the schedule.</p>`}
+    ${labels.length?`<span class="eyebrow">Focus went to</span><div class="list">${labels.map(([l,m])=>line(esc(l),fmtMins(m))).join("")}</div>`:""}</section>
+  <section class="card mint"><div class="card-h"><h2>Habits</h2></div><div class="list">${st.habit.map(h=>`<div class="item"><span class="grow small">${esc(h.name)}</span>${r.isM?`<span class="bar rp-bar"><i style="width:${st.days?Math.round(h.n/st.days*100):0}%"></i></span>`:`<span class="strip">${st.ks.map(k=>`<i class="${habitDone(k,h.id)?"on":""}"></i>`).join("")}</span>`}<strong class="small">${h.n}/${st.days}</strong></div>`).join("")||`<p class="empty">No habits.</p>`}</div></section>
+  <section class="card"><div class="card-h"><h2>Mind</h2></div><div class="list">${line("Average mood",st.mood?`${MOODS[Math.round(st.mood)-1][1]} ${st.mood.toFixed(1)}`:"–")}${line("Journal days",`${st.journalDays} / ${st.days}`)}${line("Words written",n0(st.journalWords))}</div></section>
+  <section class="card span2 rp-year"><div class="card-h"><h2>Your year</h2><span class="tiny muted">Life score per day</span></div>${yearHeat()}</section>
   </div>`;
 }, after(){
-  const b=$("#wk-ai"); if(b) b.onclick=async()=>{ const ws=WK.start, st=weekStats(ws); busy(b,true);
-    const sum={week:`${ws} to ${addDays(ws,6)}`, avgLifeScore:st.avgScore, dailyScores:st.ks.map((k,i)=>({day:k,score:st.scores[i]?st.scores[i].score:null,sleep:num(day(k).sleep)||null,bed:day(k).bed||null,wake:day(k).wake||null,mood:num(day(k).mood)||null,steps:num(day(k).steps),spent:spentOn(k)})),
-      avgSleepHours:+st.sleep.toFixed(1), avgSteps:Math.round(st.steps), stepGoal:settings().goals.steps, avgWater:+st.water.toFixed(1), waterGoal:settings().goals.water, avgKcal:Math.round(st.kcal), kcalGoal:settings().goals.kcal,
-      gymDays:st.gymDays, newPRs:st.prs, spent:st.spent, lastWeekSpent:st.prevSpent, spendByTag:Object.fromEntries(Object.entries(st.byTag).map(([id,v])=>[id==="_none"?"Untagged":(tagById(id)||{}).name||id,v])),
-      habits:st.habit, tasksDone:st.tasksDone, overdueTasks:st.overdue, focusMinutes:st.focusMins, focusSessions:st.focusSessions};
-    try{ const {text}=await SAMPLE(`You are Abhishek's honest, kind personal coach. Here is his week as JSON. Give exactly 3 suggestions for next week, each one line starting with "• ", specific and doable, pointing at the pattern in the numbers (for example sleep vs mood, spending spikes, missed habits). Then one line starting "Win: " naming the best thing about the week. Plain text, under 110 words.
+  const r=rpRange(), st=()=>periodStats(r.from,r.to);
+  const b=$("#wk-ai"); if(b) b.onclick=async()=>{ busy(b,true);
+    try{ const {text}=await SAMPLE(`You are Abhishek's honest, kind personal coach. Here is his ${r.isM?"month":"week"} in abhiOS (his life app) as JSON: sleep, mood, water, steps, food, weight, gym, money, to-dos, focus, schedule, habits and journal, with a row per day.
+Write plain text, no markdown headings:
+1. One line starting "In short: " that sums up the ${r.isM?"month":"week"}.
+2. Exactly 3 suggestions for next ${r.isM?"month":"week"}, each one line starting with "• ", specific and doable, pointing at a pattern in the numbers (for example sleep vs mood, spending spikes, missed habits, focus vs meetings).
+3. One line starting "Win: " naming the best thing.
+Under ${r.isM?150:120} words. Use ₹ for money.
 
-${JSON.stringify(sum)}`,{cache:false});
-      S.settings.weekNotes={...(settings().weekNotes||{}),[ws]:text.trim()}; saveSettings(); }
+${JSON.stringify(rpSummary(st(),r))}`,{cache:false});
+      S.settings[r.notesKey]={...(settings()[r.notesKey]||{}),[r.key]:text.trim()}; saveSettings(); }
     catch(e){ busy(b,false); const m=aiErr(e); if(m) toast(m); } };
+  const c=$("#rp-csv"); if(c) c.onclick=async()=>{ const s=st(), rows=[["Date","Life score","Sleep (h)","Bed","Wake","Mood","Water (bottles)","Steps","Calories","Protein (g)","Weight (kg)","Gym","Habits done","Tasks done","Points","Focus (min)","Scheduled done","Spent (INR)","Received (INR)","Journal words"]];
+    s.ks.forEach((k,i)=>{ const d=day(k), ft=foodTotals(k), td=Object.values(S.todos).filter(x=>x.done&&x.doneDay===k), m=sleepMins(d), bl=blocksOn(k);
+      rows.push([k, s.scores[i]?s.scores[i].score:"", m?(m/60).toFixed(1):"", d.bed||"", d.wake||"", num(d.mood)||"", num(d.water)||"", num(d.steps)||"", ft.kcal||"", ft.protein||"", num(d.weight)||"",
+        (d.gym||[]).length||habitDone(k,"h-gym")?"yes":"", settings().habits.filter(h=>habitDone(k,h.id)).map(h=>h.name).join("; "), td.length, td.reduce((a,x)=>a+tPts(x),0), focusMinsOn(k),
+        `${bl.filter(x=>x.done).length}/${bl.length}`, spentOn(k), Object.values(S.money).filter(x=>x.kind==="income"&&x.date===k).reduce((a,x)=>a+num(x.amount),0), words(jText(k))]); });
+    const csv=rows.map(r2=>r2.map(v=>{ const x=String(v); return /[",\n]/.test(x)?`"${x.replace(/"/g,'""')}"`:x; }).join(",")).join("\n");
+    try{ await downloads.save({filename:`abhiOS-${r.isM?"month":"week"}-${r.key}.csv`, data:csv}); }catch(e){ toast("Download was cancelled."); } };
+  const p=$("#rp-pdf"); if(p) p.onclick=()=>{ document.body.classList.add("printing"); setTimeout(()=>{ try{ window.print(); }catch(e){ toast("Use Share → Print in your browser to save a PDF."); } document.body.classList.remove("printing"); },50); };
+  const cp=$("#rp-copy"); if(cp) cp.onclick=async()=>{ const txt=rpText(st(),r); try{ if(navigator.share&&matchMedia("(pointer:coarse)").matches) await navigator.share({title:"abhiOS "+r.label, text:txt}); else { await navigator.clipboard.writeText(txt); toast("Copied"); } }catch(e){ if(e&&e.name!=="AbortError"){ try{ await navigator.clipboard.writeText(txt); toast("Copied"); }catch(e2){ toast("Couldn't copy on this device."); } } } };
 }};
+function rpSummary(st, r){
+  const nm=id=>id==="_none"?"Untagged":(tagById(id)||{}).name||id;
+  return {period:`${r.from} to ${r.to}`, kind:r.isM?"month":"week", daysSoFar:st.days, avgLifeScore:st.avgScore, bestDay:st.best&&{day:st.best.k,score:st.best.s.score}, worstDay:st.worst&&{day:st.worst.k,score:st.worst.s.score},
+    sleep:{avgHours:+st.sleep.toFixed(1), usualBed:st.bed, usualWake:st.wake, nights:st.sleepNights}, avgMood:+st.mood.toFixed(1),
+    water:{avgBottles:+st.water.toFixed(1), goal:settings().goals.water, fullDays:st.waterFull}, steps:{avg:Math.round(st.steps), goal:settings().goals.steps},
+    food:{avgKcal:Math.round(st.kcal), kcalGoal:settings().goals.kcal, avgProtein:Math.round(st.protein), daysLogged:st.foodDays}, weight:st.wEnd?{start:num(st.wStart.weight), end:num(st.wEnd.weight)}:null,
+    gym:{days:st.gymDays, newBests:st.prs}, money:{spent:st.spent, received:st.recv, previousPeriodSpent:st.prevSpent, byTag:Object.fromEntries(Object.entries(st.byTag).map(([id,v])=>[nm(id),v]))},
+    todos:{done:st.tasksDone, points:st.points, work:st.proDone, fromBacklog:st.fromBacklog, overdueNow:st.overdue}, focus:{minutes:st.focusMins, sessions:st.focusSessions, byLabel:st.byLabel},
+    schedule:{blocks:st.blocks, done:st.blocksDone, meetings:st.meetings, minutesByType:st.byType}, habits:st.habit.map(h=>({name:h.name,days:h.n})), journal:{days:st.journalDays, words:st.journalWords},
+    daily:st.ks.map((k,i)=>({day:k, score:st.scores[i]?st.scores[i].score:null, sleepH:sleepMins(day(k))?+(sleepMins(day(k))/60).toFixed(1):null, mood:num(day(k).mood)||null, water:num(day(k).water), steps:num(day(k).steps), spent:spentOn(k), tasks:Object.values(S.todos).filter(x=>x.done&&x.doneDay===k).length, focusMin:focusMinsOn(k)}))};
+}
+function rpText(st, r){
+  const {slipped,wins}=rpSlipsWins(st,r), notes=(settings()[r.notesKey]||{})[r.key];
+  const L=[`abhiOS ${r.isM?"monthly":"weekly"} report · ${r.label}`, `${fmtDay(r.from)} – ${fmtDay(r.to)}`, "",
+    `Life score ${st.avgScore||"–"} avg`, `Sleep ${st.sleep?fmtDur(Math.round(st.sleep*60)):"–"} avg${st.bed?` (bed ${fmtTime(st.bed)}, up ${fmtTime(st.wake||"")})`:""}`,
+    `Water ${st.water.toFixed(1)} bottles a day · Steps ${n0(st.steps)} a day · Gym ${st.gymDays} days`,
+    `Spent ${rs(st.spent)} · Received ${rs(st.recv)}`, `Tasks ${st.tasksDone} done (${st.points} pts) · Focus ${fmtMins(st.focusMins)}`, `Journal ${st.journalDays} days`];
+  if(wins.length) L.push("", "Wins", ...wins.map(x=>"✓ "+x)); if(slipped.length) L.push("", "What slipped", ...slipped.map(x=>"• "+x)); if(notes) L.push("", notes);
+  return L.join("\n");
+}
 
 /* ================= SMARTER GYM ================= */
 function suggestNext(exId, k){
@@ -1520,7 +1630,7 @@ async function estimateFood(name, btn){
 document.addEventListener("click", e => {
   const sl=e.target.closest("[data-sleep]"); if(sl){ const v=+sl.dataset.sleep; mutDay(todayKey(),d=>d.sleep=num(d.sleep)===v?null:v); return; }
   const md=e.target.closest("[data-mood]"); if(md){ const v=+md.dataset.mood; mutDay(todayKey(),d=>d.mood=num(d.mood)===v?null:v); return; }
-  const wk=e.target.closest("[data-wk]"); if(wk){ WK.start=addDays(WK.start||weekStart(todayKey()),+wk.dataset.wk); render(); return; }
+  const wk=e.target.closest("[data-wk]"); if(wk){ if(sub.week==="month") WK.month=shiftMonth(WK.month||monthOf(todayKey()),+wk.dataset.wk); else WK.start=addDays(WK.start||weekStart(todayKey()),7*+wk.dataset.wk); render(); return; }
   const pb=e.target.closest("#plan-btn"); if(pb){ makePlan(pb); return; }
 });
 document.addEventListener("submit", e => { if(e.target.id==="cmd"){ e.preventDefault(); runCommand($("#cmd-in").value, e.target.querySelector("button")); } });
