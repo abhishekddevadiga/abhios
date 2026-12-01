@@ -98,21 +98,32 @@ export async function applyActions(st, rec, acts, now) {
   return done;
 }
 
-// ---- simple parser used when there's no Anthropic key ----
+// ---- simple parser used when there's no Anthropic key (or it fails) ----
+// Splits "drank a bottle, have to call Ravi and pay rent" into parts and parses each one.
 export function localParse(txt, now) {
+  const parts = String(txt).split(/\n+|[,;]+|\s+(?:and also|and then|also)\s+|\.\s+|\s+and\s+(?=(?:call|pay|buy|send|email|text|meet|finish|work|book|fix|review|write|have to|need to|i have to|spent|paid|got|drank|walked|weight|journal)\b)/i).map(x => x.trim()).filter(x => x.length > 1);
+  if (parts.length <= 1) return localParseOne(txt, now);
+  return parts.flatMap(p => localParseOne(p, now));
+}
+const cleanTask = t => {
+  let x = t.replace(/^(please\s+)?(add\s+)?(a\s+|to\s+)?(new\s+)?(task|to-?do)s?\s*(that\s+|to\s+|:)?\s*/i, "")
+    .replace(/^(remind me to|i\s+(have|need|got)\s+to|have to|need to|got to|gotta|i\s+must|must|i\s+should|should)\s+/i, "").trim();
+  return x ? x[0].toUpperCase() + x.slice(1) : t;
+};
+function localParseOne(txt, now) {
   const s = txt.trim(), l = s.toLowerCase(), n = (l.match(/(\d[\d,]*\.?\d*)/) || [])[1], v = n ? num(n.replace(/,/g, "")) : 0, k = now.day;
   const date = /\byesterday\b/.test(l) ? addDays(k, -1) : /\btomorrow\b/.test(l) ? addDays(k, 1) : k;
   if (/^(spent|paid|spend)\b/.test(l) && v) return [{ type: "expense", amount: v, note: s.replace(/^(spent|paid|spend)\s*₹?\s*[\d,.]+\s*(rs|rupees)?\s*(on|for)?\s*/i, "").replace(/\b(upi|cash|card|yesterday)\b/ig, "").trim(), date, mode: /\bcash\b/.test(l) ? "Cash" : /\bcard\b/.test(l) ? "Card" : "UPI", tags: [] }];
   if (/^(received|got|income|salary)\b/.test(l) && v) return [{ type: "income", amount: v, note: s.replace(/^\w+\s*₹?\s*[\d,.]+\s*(from)?\s*/i, ""), date, mode: "UPI", tags: [] }];
   if (/^focus\b/.test(l)) return [{ type: "focus", mins: v || 24, label: s.replace(/^focus\s*(\d+\s*(m|min|mins|minutes)?)?\s*(on|for)?\s*/i, "") }];
-  if (/water|bottle/.test(l)) return [{ type: "water", glasses: v || 1, date }];
+  if (/\b(water|bottles?)\b/.test(l) && !/\b(have to|need to|task|buy|order)\b/.test(l)) return [{ type: "water", glasses: v || (/\b(one|a|an)\b/.test(l) ? 1 : 1), date }];
   if (/steps?\b/.test(l) && v) return [{ type: "steps", steps: v, date }];
   if (/^(weight|weigh)/.test(l) && v) return [{ type: "weight", kg: v, date }];
   if (/^(journal|note|diary)\s*[:\-]/.test(l)) return [{ type: "journal", text: s.replace(/^\w+\s*[:\-]\s*/, ""), date }];
   let title = s, pr = "medium";
   if (/!!\s*$/.test(title)) { pr = "urgent"; title = title.replace(/!!\s*$/, ""); } else if (/!\s*$/.test(title)) { pr = "high"; title = title.replace(/!\s*$/, ""); }
   if (/\b(urgent|asap)\b/.test(l)) pr = "urgent";
-  const work = /@work\b/i.test(title); title = title.replace(/\s*@work\b/i, "").replace(/\b(today|tomorrow)\b/ig, "").trim();
+  const work = /@work\b/i.test(title); title = cleanTask(title.replace(/\s*@work\b/i, "").replace(/\b(today|tomorrow)\b/ig, "").replace(/\s{2,}/g, " ").trim());
   return [{ type: "todo", title, due: date, priority: pr, todoType: work ? "Professional" : "Personal" }];
 }
 

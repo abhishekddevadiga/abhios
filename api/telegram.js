@@ -50,12 +50,13 @@ async function handle(upd) {
 
   // Anything else: work out what to log.
   let acts = null;
-  if (process.env.ANTHROPIC_API_KEY) acts = await aiParse(st, userId, text, now).catch(e => { console.error("ai parse", e && e.message); return null; });
+  if (process.env.ANTHROPIC_API_KEY) acts = await aiParse(st, userId, text, now).catch(e => { console.error("ai parse", e && e.status, e && e.message); return null; });
+  const aiMissed = !!process.env.ANTHROPIC_API_KEY && (!acts || !acts.length);
   if (!acts || !acts.length) acts = localParse(text, now);
   const rec = recorder(st), lines = await applyActions(st, rec, acts, now);
   if (!lines.length) return sendTo(chatId, "I couldn't work out what to log. Try something like <code>spent 450 dinner</code> or <code>call CA tomorrow</code>. Type <code>help</code> for more.");
   await saveState(st, { last: { items: rec.items, at: Date.now(), what: lines.join("\n") } });
-  return sendTo(chatId, `Saved:\n${lines.map(esc).join("\n")}`, { reply_markup: { inline_keyboard: [[{ text: "↩️ Undo", callback_data: "undo" }]] } });
+  return sendTo(chatId, `Saved:\n${lines.map(esc).join("\n")}${aiMissed ? "\n\n<i>(Smart reading didn't respond, so I used simple mode.)</i>" : ""}`, { reply_markup: { inline_keyboard: [[{ text: "↩️ Undo", callback_data: "undo" }]] } });
 }
 
 async function onStart(chatId, code, from) {
@@ -192,13 +193,14 @@ Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD
 {"type":"mood","mood":1-5,"date":""}
 {"type":"journal","text":"","date":""}  (thoughts, notes about the day, anything that reads like a diary line)
 {"type":"focus","mins":n,"label":""}  (start a focus timer now)
-Money tags available: ${JSON.stringify(s.tags.map(t => t.name))}. Use as many actions as the message implies. Default date is today; default mode UPI. Work or business tasks are Professional.
+Money tags available: ${JSON.stringify(s.tags.map(t => t.name))}. Use as many actions as the message implies: one message often holds several things (e.g. water AND a task). Write task titles short and clean, starting with a verb, without filler like "add a task that I have to". Default date is today; default mode UPI. Work or business tasks are Professional.
 
 Message: ${JSON.stringify(text)}`;
   const client = new Anthropic();
-  const msg = await client.messages.create({ model: "claude-haiku-5-5", max_tokens: 4000, output_config: { effort: "low" },
-    system: "You convert short chat notes into JSON actions for a personal life app. Reply with only JSON.",
-    messages: [{ role: "user", content: prompt }] });
+  const params = { model: "claude-haiku-5-5", max_tokens: 4000, system: "You convert short chat notes into JSON actions for a personal life app. Reply with only JSON.", messages: [{ role: "user", content: prompt }] };
+  let msg;
+  try { msg = await client.messages.create({ ...params, output_config: { effort: "low" } }); }
+  catch (e) { if (e && e.status === 400) msg = await client.messages.create(params); else throw e; }
   if (msg.stop_reason === "refusal") return null;
   const out = msg.content.filter(b => b.type === "text").map(b => b.text).join("");
   const a = out.indexOf("["), b = out.lastIndexOf("]"); if (a < 0 || b <= a) return null;
