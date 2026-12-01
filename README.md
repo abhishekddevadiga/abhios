@@ -73,3 +73,14 @@ npx vercel dev               # front end + /api together
 - `api/claude.js` uses Claude Opus 5.5 by default and Claude Haiku 5.5 for quick estimates. If Claude declines a request, the API automatically retries it on a fallback model. Each account is capped at `AI_DAILY_LIMIT` calls a day.
 - `api/cron-reminders.js` is triggered by Supabase every 5 minutes. It sends a push 10 minutes before a timed to-do or a schedule block.
 - Steps are entered by hand. Web apps can't read Apple Health or Google Fit.
+
+## Telegram bot (optional)
+
+Chat with your own private bot to log things ("spent 450 dinner", "call CA tomorrow !", "2 bottles", "sleeping" / "awake", "today", "done 1").
+
+1. In Telegram, message **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`. Copy the token.
+2. Vercel → your project → Settings → Environment Variables → add `TELEGRAM_BOT_TOKEN` (Sensitive) for Production. Redeploy.
+3. Open abhiOS → Settings → **Telegram bot** → **Connect**. Telegram opens; tap **Start**. Done.
+
+The bot only answers the chat you connected. With `ANTHROPIC_API_KEY` set it understands free-form sentences; without it, it uses simple patterns.
+Reminders and the 8 AM brief come from the same 5-minute cron as push reminders, so `CRON_SECRET` must be set in Vercel too.

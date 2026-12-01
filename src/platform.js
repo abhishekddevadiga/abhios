@@ -165,3 +165,6 @@ export async function disablePush() {
   if (sub) { try { await api("/api/push-subscribe", { endpoint: sub.endpoint, remove: true }); } catch (e) {} await sub.unsubscribe(); }
 }
 export async function testPush() { return api("/api/push-test", {}); }
+
+/* ---------- telegram bot ---------- */
+export async function telegram(body) { return api("/api/telegram-link", body || {}); }

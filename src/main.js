@@ -145,11 +145,21 @@ async function settingsSheet(){
   sheet("Settings", `<div class="stack">
     <div class="set-row"><div class="grow"><strong>Account</strong><div class="small muted">${esc(SESSION.user.email||"")}</div></div><button class="btn ghost sm" id="st-out">Sign out</button></div>
     <div class="set-row"><div class="grow"><strong>Reminders</strong><div class="small muted">${esc(pushTxt)}</div></div>${ps==="on"?`<button class="btn ghost sm" id="st-ptest">Test</button><button class="btn ghost sm" id="st-poff">Turn off</button>`:ps==="off"?`<button class="btn sm" id="st-pon">Turn on</button>`:""}</div>
+    <div class="set-row"><div class="grow"><strong>Telegram bot</strong><div class="small muted" id="st-tg-t">Checking…</div></div><div class="row" id="st-tg-b"></div></div>
     <div class="set-row"><div class="grow"><strong>Google Calendar</strong><div class="small muted">${settings().gcalOn?"Connected. Syncs when you open the app and every 30 minutes.":"Not synced yet."}</div></div><button class="btn ghost sm" data-act="gsync">Sync now</button></div>
     <div class="set-row"><div class="grow"><strong>Your data</strong><div class="small muted">Download a full backup, or import one (for example from the old claude.ai version).</div></div><button class="btn ghost sm" id="st-exp">Export</button><label class="btn ghost sm" style="cursor:pointer">Import<input type="file" id="st-imp" accept="application/json,.json" hidden></label></div>
     <div class="set-row"><div class="grow"><strong>Install on your phone or iPad</strong><div class="small muted">iPhone/iPad: open in Safari, tap Share, then "Add to Home Screen". Android: Chrome menu, then "Install app". Laptop: the install icon in the address bar.</div></div></div>
   </div>`, (root,close)=>{
     $("#st-out",root).onclick=()=>P.signOut();
+    (async()=>{ const t=$("#st-tg-t",root), b=$("#st-tg-b",root); if(!t) return;
+      const paint=r=>{ if(r.linked){ t.textContent=`Connected${r.name?` as ${r.name}`:""}. Chat with the bot to log things. Morning brief at 8 AM is ${r.brief?"on":"off"}.`;
+          b.innerHTML=`<button class="btn ghost sm" id="tg-brief">${r.brief?"Brief off":"Brief on"}</button><button class="btn ghost sm" id="tg-off">Disconnect</button>`;
+          $("#tg-brief",root).onclick=async()=>{ await P.telegram({action:"brief",on:!r.brief}); r.brief=!r.brief; paint(r); };
+          $("#tg-off",root).onclick=async()=>{ await P.telegram({action:"unlink"}); toast("Telegram disconnected"); paint({linked:false}); };
+        } else { t.textContent="Log things by chatting with your own Telegram bot, and get reminders there."; b.innerHTML=`<button class="btn sm" id="tg-on">Connect</button>`;
+          $("#tg-on",root).onclick=async e=>{ const btn=e.currentTarget; busy(btn,true,"…"); try{ const r2=await P.telegram({}); location.href=r2.url; }catch(err){ busy(btn,false); toast(err&&err.message||"Couldn't connect Telegram"); } }; } };
+      try{ paint(await P.telegram({action:"status"})); }catch(e){ t.textContent=e&&e.code==="not_configured"?"Not set up yet: add TELEGRAM_BOT_TOKEN in Vercel, redeploy, then come back here.":"Couldn't check right now."; }
+    })();
     const on=$("#st-pon",root); if(on) on.onclick=async()=>{ busy(on,true,"…"); try{ await P.enablePush(); toast("Reminders are on"); close(); }catch(e){ busy(on,false); toast(e&&e.code==="denied"?"Notifications were blocked.":"Couldn't turn on reminders here."); } };
     const off=$("#st-poff",root); if(off) off.onclick=async()=>{ await P.disablePush(); toast("Reminders are off"); close(); };
     const tst=$("#st-ptest",root); if(tst) tst.onclick=async()=>{ try{ await P.testPush(); toast("Test sent"); }catch(e){ toast("Couldn't send a test."); } };

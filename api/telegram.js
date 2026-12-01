@@ -1,0 +1,207 @@
+// Telegram bot webhook: chat with your own bot to log things into abhiOS.
+import Anthropic from "@anthropic-ai/sdk";
+import { readBody, send, admin } from "./_lib/util.js";
+import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
+import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
+
+const HELP = `<b>Just type what happened</b>, like a chat:
+• <code>spent 450 dinner</code> · <code>got 20000 salary</code>
+• <code>call CA tomorrow !</code>  (! high, !! urgent, @work for work)
+• <code>2 bottles</code> · <code>walked 3000 steps</code> · <code>weight 74.5</code>
+• <code>meeting with Ravi fri 3pm</code>
+• <code>journal: closed the deal today</code>
+• <code>focus 24 on client deck</code>
+
+<b>Ask or do</b>
+• <code>today</code> · <code>tasks</code> · <code>done 2</code> · <code>backlog</code>
+• <code>money</code> (spent today and this month)
+• <code>sleeping</code> when you go to bed, <code>awake</code> when you get up
+• <code>undo</code> takes back the last thing I saved`;
+
+export default async function handler(req, res) {
+  if (req.method !== "POST" || !tgReady()) return send(res, 200, { ok: true });
+  if (req.headers["x-telegram-bot-api-secret-token"] !== tgSecret()) return send(res, 401, { ok: false });
+  const upd = await readBody(req);
+  try { await handle(upd); } catch (e) { console.error("telegram handler", e && e.message); }
+  send(res, 200, { ok: true }); // always 200 so Telegram doesn't retry
+}
+
+async function handle(upd) {
+  if (upd.callback_query) return onButton(upd.callback_query);
+  const m = upd.message; if (!m || !m.chat || m.chat.type !== "private") return;
+  const chatId = m.chat.id, text = (m.text || m.caption || "").trim();
+  if (/^\/start\b/.test(text)) return onStart(chatId, text.split(/\s+/)[1], m.from);
+  const userId = await userForChat(chatId);
+  if (!userId) return sendTo(chatId, "This is a private bot for abhiOS. To connect it, open abhiOS → Settings → Telegram.");
+  if (!text) return sendTo(chatId, "I can read text for now. Type what you want to log.");
+  await tg("sendChatAction", { chat_id: chatId, action: "typing" });
+  const st = store(userId), now = localNow(TZ), l = text.toLowerCase().replace(/[?.!]+$/, "").trim();
+
+  if (/^\/?help$/.test(l)) return sendTo(chatId, HELP);
+  if (/^\/?(today|summary|my day|what'?s (on )?today|plan)$/.test(l)) { const s = await todaySummary(st, now); await saveState(st, { openIds: s.openIds }); return sendTo(chatId, s.text); }
+  if (/^\/?(tasks?|to-?dos?|list)$/.test(l)) return listTasks(st, chatId, now);
+  if (/^\/?backlog$/.test(l)) return listBacklog(st, chatId, now);
+  if (/^\/?(money|spent|spending|expenses?|how much (did i |have i )?spen[dt].*|spent (this month|today))$/.test(l)) return moneyReport(st, chatId, now);
+  if (/^\/?undo$/.test(l)) return undo(st, chatId);
+  if (/^(sleeping|going to (sleep|bed)|gn|good ?night|sleep now|off to bed)$/.test(l)) return sleepStart(st, chatId, now);
+  if (/^(awake|woke up|i'?m (up|awake)|gm|good ?morning|wake up)$/.test(l)) return sleepEnd(st, chatId, now);
+  const dm = /^(done|finished|tick)\s+(.+)$/.exec(l);
+  if (dm) return doneTasks(st, chatId, now, dm[2]);
+
+  // Anything else: work out what to log.
+  let acts = null;
+  if (process.env.ANTHROPIC_API_KEY) acts = await aiParse(st, userId, text, now).catch(e => { console.error("ai parse", e && e.message); return null; });
+  if (!acts || !acts.length) acts = localParse(text, now);
+  const rec = recorder(st), lines = await applyActions(st, rec, acts, now);
+  if (!lines.length) return sendTo(chatId, "I couldn't work out what to log. Try something like <code>spent 450 dinner</code> or <code>call CA tomorrow</code>. Type <code>help</code> for more.");
+  await saveState(st, { last: { items: rec.items, at: Date.now(), what: lines.join("\n") } });
+  return sendTo(chatId, `Saved:\n${lines.map(esc).join("\n")}`, { reply_markup: { inline_keyboard: [[{ text: "↩️ Undo", callback_data: "undo" }]] } });
+}
+
+async function onStart(chatId, code, from) {
+  if (!code) {
+    const userId = await userForChat(chatId);
+    return sendTo(chatId, userId ? `You're connected 👋\n\n${HELP}` : "This is a private bot for abhiOS. To connect it, open abhiOS → Settings → Telegram and tap Connect.");
+  }
+  const db = admin();
+  const { data } = await db.from("docs").select("user_id, data").eq("path", "telegram/code").eq("data->>code", code).limit(1);
+  const row = data && data[0];
+  if (!row || !row.data || row.data.exp < Date.now()) return sendTo(chatId, "That link has expired. Open abhiOS → Settings → Telegram and tap Connect again.");
+  const st = store(row.user_id);
+  await st.set("telegram/link", { chatId: String(chatId), name: [from && from.first_name, from && from.last_name].filter(Boolean).join(" "), username: from && from.username || "", linkedAt: Date.now(), brief: true });
+  await st.del("telegram/code");
+  return sendTo(chatId, `✅ <b>Connected to abhiOS.</b> Everything you send here goes straight into the app.\n\n${HELP}\n\nI'll also send you a short brief at 8 AM and reminders for timed to-dos and meetings.`);
+}
+
+async function onButton(q) {
+  const chatId = q.message && q.message.chat && q.message.chat.id; if (!chatId) return;
+  const userId = await userForChat(chatId);
+  if (!userId) return tg("answerCallbackQuery", { callback_query_id: q.id, text: "Not connected" });
+  const st = store(userId), now = localNow(TZ), data = q.data || "";
+  if (data === "undo") { await tg("answerCallbackQuery", { callback_query_id: q.id }); return undo(st, chatId, q.message); }
+  if (data.startsWith("done:")) {
+    const r = await completeById(st, data.slice(5), now);
+    await tg("answerCallbackQuery", { callback_query_id: q.id, text: r ? `Done! +${r.pts} pts` : "Already done" });
+    if (r && q.message) await tg("editMessageReplyMarkup", { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+    return;
+  }
+  if (data.startsWith("tmr:")) {
+    const t = await st.get("todos/" + data.slice(4)); if (t && !t.done) { t.due = addDays(now.day, 1); await st.set("todos/" + t.id, t); }
+    await tg("answerCallbackQuery", { callback_query_id: q.id, text: "Moved to tomorrow" });
+    if (q.message) await tg("editMessageReplyMarkup", { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
+  }
+}
+
+async function saveState(st, patch) { const cur = (await st.get("telegram/state")) || {}; await st.set("telegram/state", { ...cur, ...patch }); }
+
+async function undo(st, chatId, msg) {
+  const state = (await st.get("telegram/state")) || {}, last = state.last;
+  if (!last || !last.items || !last.items.length) return sendTo(chatId, "Nothing to undo.");
+  for (const it of last.items) { if (it.prev == null) await st.del(it.path); else await st.set(it.path, it.prev); }
+  await saveState(st, { last: null });
+  if (msg) await tg("editMessageReplyMarkup", { chat_id: chatId, message_id: msg.message_id, reply_markup: { inline_keyboard: [] } });
+  return sendTo(chatId, `↩️ Undone:\n${esc(last.what || "")}`);
+}
+
+async function listTasks(st, chatId, now) {
+  const { open, done } = await todayLists(st, now);
+  await saveState(st, { openIds: open.slice(0, 15).map(t => t.id) });
+  const pts = done.reduce((a, t) => a + (PTS[t.priority || "medium"] || 10), 0);
+  if (!open.length) return sendTo(chatId, done.length ? `🎉 Day cleared! ${done.length} done today, ${pts} pts.` : "Today's list is empty. Send me a task to add one.");
+  return sendTo(chatId, `<b>Today's to-dos</b>${done.length ? ` · ${done.length} done · ${pts} pts` : ""}\n${open.slice(0, 15).map((t, i) => `${i + 1}. ${esc(t.title)}${t.priority === "urgent" ? " 🔴" : t.priority === "high" ? " 🟠" : ""}${t.time ? ` · ${fmtTime(t.time)}` : ""}`).join("\n")}\n\nReply <code>done 1</code> (or <code>done 1 3</code>) to tick.`);
+}
+async function listBacklog(st, chatId, now) {
+  const { backlog } = await todayLists(st, now);
+  if (!backlog.length) return sendTo(chatId, "🧹 Backlog is empty.");
+  backlog.sort((a, b) => b.due.localeCompare(a.due));
+  return sendTo(chatId, `<b>Backlog · ${backlog.length}</b>\n${backlog.slice(0, 15).map(t => `• ${esc(t.title)} <i>(${fmtDay(t.due)})</i>`).join("\n")}\n\nOpen the app to move them to today.`);
+}
+async function moneyReport(st, chatId, now) {
+  const money = await st.coll("money"), month = now.day.slice(0, 7), s = await st.settings();
+  const ex = money.filter(m => m.kind === "expense"), inc = money.filter(m => m.kind === "income" && (m.date || "").startsWith(month));
+  const today = ex.filter(m => m.date === now.day), mon = ex.filter(m => (m.date || "").startsWith(month));
+  const sum = a => a.reduce((x, m) => x + num(m.amount), 0), byTag = {};
+  mon.forEach(m => { const ts = (m.tags || []).length ? m.tags : ["_none"]; ts.forEach(t => byTag[t] = (byTag[t] || 0) + num(m.amount)); });
+  const top = Object.entries(byTag).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([id, v]) => `  • ${id === "_none" ? "Untagged" : esc((s.tags.find(t => t.id === id) || {}).name || id)}: ${rs(v)}`);
+  return sendTo(chatId, `<b>💸 Money</b>\nToday: ${rs(sum(today))}${today.length ? ` (${today.length} ${today.length === 1 ? "entry" : "entries"})` : ""}\nThis month: ${rs(sum(mon))}${inc.length ? `\nReceived this month: ${rs(sum(inc))}` : ""}${top.length ? `\n\nTop this month:\n${top.join("\n")}` : ""}`);
+}
+
+async function completeById(st, id, now) {
+  const t = await st.get("todos/" + id); if (!t || t.done) return null;
+  t.done = true; t.doneAt = Date.now(); t.doneDay = now.day; if (t.due && t.due < now.day) t.wasBacklog = true;
+  if (t.repeat && !t.spawned) {
+    const n = { ...JSON.parse(JSON.stringify(t)), id: uid(), done: false, doneAt: null, doneDay: null, createdAt: Date.now(), wasBacklog: undefined };
+    const base = t.due || now.day, r = t.repeat;
+    n.due = r.freq === "daily" ? addDays(base, 1) : r.freq === "weekly" ? addDays(base, 7) : r.freq === "monthly" ? addMonth(base) : r.freq === "custom" ? addDays(base, Math.max(1, num(r.every) || 1)) : null;
+    n.checklist = (n.checklist || []).map(c => ({ ...c, done: false })); t.spawned = n.id; await st.set("todos/" + n.id, n);
+  }
+  await st.set("todos/" + id, t);
+  return { t, pts: PTS[t.priority || "medium"] || 10 };
+}
+const addMonth = k => { const [y, m, d] = k.split("-").map(Number); const dt = new Date(Date.UTC(y, m, Math.min(d, 28))); return dt.toISOString().slice(0, 10); };
+
+async function doneTasks(st, chatId, now, arg) {
+  const state = (await st.get("telegram/state")) || {}; let ids = state.openIds || [];
+  if (!ids.length) { const { open } = await todayLists(st, now); ids = open.slice(0, 15).map(t => t.id); }
+  const nums = (arg.match(/\d+/g) || []).map(Number);
+  let targets = [];
+  if (nums.length && /^[\d\s,and&]+$/.test(arg)) targets = nums.map(n => ids[n - 1]).filter(Boolean);
+  else { const { open } = await todayLists(st, now); const q = arg.toLowerCase(); const hit = open.find(t => t.title.toLowerCase().includes(q)); if (hit) targets = [hit.id]; }
+  if (!targets.length) return sendTo(chatId, "I couldn't find that task. Send <code>tasks</code> to see the numbers.");
+  const out = []; let pts = 0;
+  for (const id of targets) { const r = await completeById(st, id, now); if (r) { out.push(`✅ ${esc(r.t.title)} +${r.pts}`); pts += r.pts; } }
+  const { open, done } = await todayLists(st, now);
+  const total = done.reduce((a, t) => a + (PTS[t.priority || "medium"] || 10), 0);
+  await saveState(st, { openIds: open.slice(0, 15).map(t => t.id) });
+  return sendTo(chatId, `${out.join("\n") || "Already done."}\n\n${open.length ? `${open.length} left today · ${total} pts so far` : `🎉 <b>Day cleared!</b> ${total} pts today.`}`);
+}
+
+async function sleepStart(st, chatId, now) {
+  const s = (await st.get("settings/main")) || {};
+  if (s.sleepActive && s.sleepActive.startedAt) return sendTo(chatId, `You're already asleep since ${fmtTime(localNow(TZ, new Date(s.sleepActive.startedAt)).hm)} 😴 Send <code>awake</code> when you get up.`);
+  s.sleepActive = { startedAt: Date.now() }; await st.set("settings/main", s);
+  return sendTo(chatId, `🌙 Good night. Sleep started at ${fmtTime(now.hm)}.\nSend <code>awake</code> when you get up.`);
+}
+async function sleepEnd(st, chatId, now) {
+  const s = (await st.get("settings/main")) || {}, a = s.sleepActive;
+  if (!a || !a.startedAt) return sendTo(chatId, "I don't have a sleep running. Next time send <code>sleeping</code> when you go to bed.");
+  const end = Date.now(), mins = Math.round((end - a.startedAt) / 60000);
+  s.sleepActive = null; await st.set("settings/main", s);
+  if (mins < 10) return sendTo(chatId, "That was under 10 minutes, so I didn't save it.");
+  const k = now.day, d = { date: k, meals: [], gym: [], ...((await st.get("days/" + k)) || {}) };
+  d.bed = localNow(TZ, new Date(a.startedAt)).hm; d.wake = now.hm; d.sleep = Math.round(mins / 60 * 100) / 100; d.sleepStart = a.startedAt; d.sleepEnd = end;
+  await st.set("days/" + k, d);
+  const brief = await todaySummary(st, now, { morning: true }); await saveState(st, { openIds: brief.openIds });
+  return sendTo(chatId, `☀️ Good morning! You slept <b>${fmtDur(mins)}</b> (${fmtTime(d.bed)} → ${fmtTime(d.wake)}).\n\n${brief.text}`);
+}
+
+async function aiParse(st, userId, text, now) {
+  try { const { data } = await admin().rpc("bump_ai_usage", { uid: userId }); if (typeof data === "number" && data > Number(process.env.AI_DAILY_LIMIT || 200)) return null; } catch {}
+  const s = await st.settings();
+  const prompt = `Turn Abhishek's chat message into actions for his life app. Today is ${fmtDay(now.day)} (${now.day}), time ${now.hm} IST. Currency is INR.
+Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD, times HH:MM 24h):
+{"type":"expense","amount":n,"tags":[tag names from list],"mode":"UPI"|"Cash"|"Card","note":"","date":""}
+{"type":"income","amount":n,"tags":[],"mode":"UPI","note":"","date":""}
+{"type":"todo","title":"","todoType":"Personal"|"Professional","priority":"urgent"|"high"|"medium"|"low","due":date or null,"time":""}  (no date mentioned = today's date; null only if he says someday/later; a trailing "!" = high, "!!" = urgent, "@work" = Professional)
+{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(s.schedTypes)},"done":false}  (meetings, appointments, time blocks; done:true if it already happened)
+{"type":"meal","meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks","name":"","kcal":estimate,"protein":estimate grams,"date":""}
+{"type":"water","glasses":n,"date":""}  (n = number of water bottles)
+{"type":"steps","steps":n,"date":""}  (steps to ADD)
+{"type":"weight","kg":n,"date":""}
+{"type":"habit","habit":one of ${JSON.stringify(s.habits.map(h => h.name))},"date":""}
+{"type":"mood","mood":1-5,"date":""}
+{"type":"journal","text":"","date":""}  (thoughts, notes about the day, anything that reads like a diary line)
+{"type":"focus","mins":n,"label":""}  (start a focus timer now)
+Money tags available: ${JSON.stringify(s.tags.map(t => t.name))}. Use as many actions as the message implies. Default date is today; default mode UPI. Work or business tasks are Professional.
+
+Message: ${JSON.stringify(text)}`;
+  const client = new Anthropic();
+  const msg = await client.messages.create({ model: "claude-haiku-5-5", max_tokens: 4000, output_config: { effort: "low" },
+    system: "You convert short chat notes into JSON actions for a personal life app. Reply with only JSON.",
+    messages: [{ role: "user", content: prompt }] });
+  if (msg.stop_reason === "refusal") return null;
+  const out = msg.content.filter(b => b.type === "text").map(b => b.text).join("");
+  const a = out.indexOf("["), b = out.lastIndexOf("]"); if (a < 0 || b <= a) return null;
+  const arr = JSON.parse(out.slice(a, b + 1));
+  return Array.isArray(arr) ? arr.filter(x => x && typeof x === "object" && x.type) : null;
+}
