@@ -59,7 +59,35 @@ function mutDay(k, fn){ const d = structuredClone(day(k)); d.date=k; d.meals ||=
 function setDoc(coll, obj){ S[coll][obj.id] = obj; put(coll+"/"+obj.id, obj, 150); render(); }
 function delDoc(coll, id){ const o = S[coll][id]; delete S[coll][id]; put(coll+"/"+id, null, 0); render(); return o; }
 
+
+/* ================= offline copy + outbox =================
+   A copy of your data lives on this device (IndexedDB). The app opens from it instantly and keeps working
+   when the database is asleep or the network drops; changes made meanwhile wait in an outbox and sync later. */
+const IDB = (()=>{ let p=null; const open=()=>p||(p=new Promise((res,rej)=>{ try{ const r=indexedDB.open("abhios",1); r.onupgradeneeded=()=>r.result.createObjectStore("kv"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } }));
+  const tx=(mode,fn)=>open().then(d=>new Promise((res,rej)=>{ const t=d.transaction("kv",mode), st=t.objectStore("kv"), r=fn(st); t.oncomplete=()=>res(r&&r.result); t.onerror=()=>rej(t.error); }));
+  return { get:k=>tx("readonly",st=>st.get(k)).catch(()=>null), set:(k,v)=>tx("readwrite",st=>st.put(v,k)).catch(()=>{}), del:k=>tx("readwrite",st=>st.delete(k)).catch(()=>{}) }; })();
+const COLLS=["days","money","todos","commitments","schedule","journal","focus"];
+let OFFLINE=false, OUTBOX={}, cacheTimer=null;
+function saveCache(){ clearTimeout(cacheTimer); cacheTimer=setTimeout(()=>{ if(!SESSION) return; const snap={user:{id:SESSION.user.id,email:SESSION.user.email,user_metadata:SESSION.user.user_metadata||{}},at:Date.now(),settings:S.settings}; COLLS.forEach(c=>snap[c]=S[c]); IDB.set("snap",snap); }, 1500); }
+async function loadCache(){ const snap=await IDB.get("snap"); if(!snap) return null; COLLS.forEach(c=>{ if(snap[c]) S[c]=snap[c]; }); if(snap.settings) S.settings=mergeSettings(snap.settings); return snap; }
+async function loadOutbox(){ OUTBOX=(await IDB.get("outbox"))||{}; }
+function saveOutbox(){ IDB.set("outbox",OUTBOX); }
+function setOffline(on){ if(OFFLINE===on && !on) return; OFFLINE=on; const n=Object.keys(OUTBOX).length;
+  setStatus(on?`Can't reach your database right now. You're seeing the copy saved on this device${n?`, and ${n} change${n===1?"":"s"} will sync when it's back`:""}.`:null); }
+let outboxBusy=false;
+async function flushOutbox(){
+  if(outboxBusy||!db||!Object.keys(OUTBOX).length) return; outboxBusy=true;
+  try{ for(const path of Object.keys(OUTBOX)){ const job=OUTBOX[path]; job.del?await db.doc(path).delete():await db.doc(path).set(job.data); delete OUTBOX[path]; saveOutbox(); }
+    if(OFFLINE){ setOffline(false); } toast("Back online. Your changes are saved."); }
+  catch(e){ setOffline(true); }
+  outboxBusy=false;
+}
+setInterval(()=>{ if(mode!=="db") return; if(Object.keys(OUTBOX).length) flushOutbox(); else if(OFFLINE) probeOnline(); }, 20000);
+addEventListener("online",()=>{ flushOutbox(); probeOnline(); });
+async function probeOnline(){ try{ const r=await P.sb.from("docs").select("path").limit(1); if(r.error) throw r.error; if(OFFLINE){ setOffline(false); location.reload(); } }catch(e){} }
+
 function put(path, data, delay=350){
+  if (mode === "cache"){ OUTBOX[path]=data===null?{del:true}:{data:structuredClone(data)}; saveOutbox(); saveCache(); setOffline(true); return; }
   if (mode !== "db"){ saveLocal(); return; }
   const q = queue[path] || (queue[path] = {});
   q.next = data===null ? {del:true} : {data:structuredClone(data)};
@@ -71,8 +99,9 @@ async function flush(path){
   const run = () => job.del ? db.doc(path).delete() : db.doc(path).set(job.data);
   try { await run(); }
   catch(e){
-    if (e && e.code==="unavailable"){ await new Promise(r=>setTimeout(r,700+Math.random()*700)); try{ await run(); }catch(e2){ toast(saveErr(e2)); } }
-    else toast(saveErr(e));
+    let ok=false;
+    if (e && e.code==="unavailable"){ await new Promise(r=>setTimeout(r,700+Math.random()*700)); try{ await run(); ok=true; }catch(e2){} }
+    if(!ok){ OUTBOX[path]=job.del?{del:true}:{data:job.data}; saveOutbox(); setOffline(true); }
   }
   q.inflight = false;
   if (q.next) flush(path); else delete queue[path];
@@ -99,7 +128,14 @@ let SESSION=null;
 let BOOTED=false;
 async function init(){
   if(BOOTED) return;
-  SESSION = await P.getSession();
+  let snap=null; try{ snap=await loadCache(); await loadOutbox(); }catch(e){}
+  try{ SESSION = await Promise.race([P.getSession(), new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")), snap?5000:15000))]); }catch(e){ SESSION=null; }
+  if(!SESSION && snap && snap.user && P.hasStoredSession()){
+    // signed in before, but the auth server can't be reached (database paused or offline): open the saved copy
+    SESSION={user:snap.user}; BOOTED=true; $("#login").hidden=true; $("#app").hidden=false; mode="cache"; route(); setOffline(true);
+    const retry=setInterval(async()=>{ try{ const s2=await P.getSession(); if(s2){ clearInterval(retry); location.reload(); } }catch(e){} }, 20000);
+    return;
+  }
   if(!SESSION){ showLogin(); return; }
   BOOTED=true;
   $("#login").hidden=true; $("#app").hidden=false;
@@ -110,11 +146,11 @@ async function init(){
   MCP = P.makeMcp();
   db = P.makeDb(SESSION.user.id);
   mode = "db";
-  setStatus("Loading your data…");
+  if(!snap) setStatus("Loading your data…");
   const need = 8; let got = 0;
-  const slow = setTimeout(()=>setStatus("Can't reach your data yet. Check your connection."), 10000);
-  const fail = e => { clearTimeout(slow); console.error(e); setStatus("Lost the connection to your data. Pull to refresh or reopen the app."); };
-  const once = fn => { let seen=false; return s => { fn(s); if(!seen){ seen=true; if(++got>=need){ clearTimeout(slow); setStatus(null); rollover(); setTimeout(()=>{ if(settings().gcalOn) syncGcal(false); }, 1500); } } render(); }; };
+  const slow = setTimeout(()=>{ if(snap) setOffline(true); else setStatus("Can't reach your data yet. If this keeps happening, your Supabase project may be paused: open supabase.com and press Restore."); }, snap?4000:10000);
+  const fail = e => { clearTimeout(slow); console.error(e); if(snap) setOffline(true); else setStatus("Can't reach your database. If your Supabase project is paused, open supabase.com and press Restore, then reopen the app."); };
+  const once = fn => { let seen=false; return s => { fn(s); if(!seen){ seen=true; if(++got>=need){ clearTimeout(slow); setStatus(null); OFFLINE=false; flushOutbox(); rollover(); setTimeout(()=>{ if(settings().gcalOn) syncGcal(false); }, 1500); } } render(); }; };
   db.doc("settings/main").onSnapshot(once(s => { if(!queue["settings/main"]) S.settings = mergeSettings(s.exists ? s.data() : null); }), fail);
   db.collection("days").orderBy("date","desc").limit(3000).onSnapshot(once(q => applyColl("days", q)), fail);
   db.collection("money").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("money", q)), fail);
@@ -225,6 +261,7 @@ function render(){
   try { $("#view").innerHTML = views[current].html(); views[current].after && views[current].after(); }
   catch(e){ console.error(e); }
   try{ animateBodies(); }catch(e){}
+  if(mode==="db"||mode==="cache") saveCache();
   if (id){ const el=document.getElementById(id); if(el){ el.focus(); try{ if(s0!=null) el.setSelectionRange(s0,s1); }catch(e){} el.scrollTop=st; } }
 }
 function header(title, eyebrow, segs, active, extra=""){

@@ -7,7 +7,7 @@ const ANON = import.meta.env.VITE_SUPABASE_ANON_KEY;
 export const configMissing = [!URL_ && "VITE_SUPABASE_URL", !ANON && "VITE_SUPABASE_ANON_KEY"].filter(Boolean);
 export const sb = createClient(URL_ || "https://missing.supabase.co", ANON || "missing", { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 
-export async function getSession() { const { data } = await sb.auth.getSession(); return data.session; }
+export async function getSession() { const { data, error } = await sb.auth.getSession(); if (error && !data.session) throw error; return data.session; }
 export async function signInWithGoogle() {
   await sb.auth.signInWithOAuth({
     provider: "google",
@@ -18,7 +18,8 @@ export async function signInWithGoogle() {
     },
   });
 }
-export async function signOut() { await sb.auth.signOut(); location.hash = ""; location.reload(); }
+export async function signOut() { try { await sb.auth.signOut(); } catch (e) {} try { indexedDB.deleteDatabase("abhios"); } catch (e) {} location.hash = ""; location.reload(); }
+export function hasStoredSession() { try { return Object.keys(localStorage).some(k => /^sb-.*-auth-token$/.test(k)); } catch (e) { return false; } }
 
 async function authHeader() { const s = await getSession(); return s ? { Authorization: "Bearer " + s.access_token } : {}; }
 async function api(path, body) {
