@@ -182,11 +182,14 @@ async function settingsSheet(){
     <div class="set-row"><div class="grow"><strong>Account</strong><div class="small muted">${esc(SESSION.user.email||"")}</div></div><button class="btn ghost sm" id="st-out">Sign out</button></div>
     <div class="set-row"><div class="grow"><strong>Reminders</strong><div class="small muted">${esc(pushTxt)}</div></div>${ps==="on"?`<button class="btn ghost sm" id="st-ptest">Test</button><button class="btn ghost sm" id="st-poff">Turn off</button>`:ps==="off"?`<button class="btn sm" id="st-pon">Turn on</button>`:""}</div>
     <div class="set-row"><div class="grow"><strong>Telegram bot</strong><div class="small muted" id="st-tg-t">Checking…</div></div><div class="row" id="st-tg-b"></div></div>
-    <div class="set-row"><div class="grow"><strong>Google Calendar</strong><div class="small muted">${settings().gcalOn?"Connected. Syncs when you open the app and every 30 minutes.":"Not synced yet."}</div></div><button class="btn ghost sm" data-act="gsync">Sync now</button></div>
+    <div class="set-row"><div class="grow"><strong>Google Calendar</strong><div class="small muted" id="st-gc-t">${GC.state==="err"?`<span class="danger-t">${esc(GC.msg)}</span>`:settings().gcalOn?`Connected. Syncs when you open the app and every 30 minutes.${GC.at?` Last sync ${fmtTime(nowHMof(GC.at))}.`:""}`:"Not synced yet."}</div></div><div class="row"><button class="btn ghost sm" id="st-gc-sync">Sync now</button><button class="btn ghost sm" id="st-gc-re">Reconnect</button></div></div>
     <div class="set-row"><div class="grow"><strong>Your data</strong><div class="small muted">Download a full backup, or import one (for example from the old claude.ai version).</div></div><button class="btn ghost sm" id="st-exp">Export</button><label class="btn ghost sm" style="cursor:pointer">Import<input type="file" id="st-imp" accept="application/json,.json" hidden></label></div>
     <div class="set-row"><div class="grow"><strong>Install on your phone or iPad</strong><div class="small muted">iPhone/iPad: open in Safari, tap Share, then "Add to Home Screen". Android: Chrome menu, then "Install app". Laptop: the install icon in the address bar.</div></div></div>
   </div>`, (root,close)=>{
     $("#st-out",root).onclick=()=>P.signOut();
+    $("#st-gc-re",root).onclick=()=>P.signInWithGoogle();
+    $("#st-gc-sync",root).onclick=async e=>{ const b=e.currentTarget, t=$("#st-gc-t",root); busy(b,true,"…"); await syncGcal(true); busy(b,false);
+      t.innerHTML=GC.state==="err"?`<span class="danger-t">${esc(GC.msg)}</span> Tap Reconnect to sign in to Google again.`:`${esc(GC.msg)}. Synced just now.`; };
     (async()=>{ const t=$("#st-tg-t",root), b=$("#st-tg-b",root); if(!t) return;
       const paint=r=>{ if(r.linked){ t.textContent=`Connected${r.name?` as ${r.name}`:""}. Chat with the bot to log things. Morning brief at 8 AM is ${r.brief?"on":"off"}.`;
           b.innerHTML=`<button class="btn ghost sm" id="tg-brief">${r.brief?"Brief off":"Brief on"}</button><button class="btn ghost sm" id="tg-off">Disconnect</button>`;
@@ -1556,10 +1559,11 @@ function evTime(v){
   const d=new Date(s); if(isNaN(d)) return null;
   return {date:key(d), hm:String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")};
 }
+const nowHMof = ms => { const d=new Date(ms); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); };
 function gcalErr(e){ const c=e&&e.code;
-  if(c==="no_google") return "Sign out and sign in again with Google to allow calendar access.";
+  if(c==="no_google") return "Google access has expired. Tap Reconnect in Settings and allow calendar access.";
   if(c==="not_configured") return "Calendar sync needs the Google settings on the server.";
-  return ({unauthorized:"Your session ended. Sign in again.", google_denied:"Google said no. Sign out and sign in again, and allow calendar access.",
+  return ({unauthorized:"Your session ended. Sign in again.", google_denied:"Google stopped allowing access. Tap Reconnect in Settings and allow calendar access.",
     server_unavailable:"Google Calendar didn't answer. Try again in a minute.", rate_limited:"Too many requests. Try again in a minute."}[c]) || "Couldn't sync with Google Calendar. Try again.";
 }
 async function syncGcal(manual){
