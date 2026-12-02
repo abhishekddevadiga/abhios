@@ -77,7 +77,8 @@ export async function applyActions(st, rec, acts, now) {
         done.push(`✅ To-do: ${a.title}${pr !== "medium" ? ` (${pr})` : ""} · ${due ? (due === now.day ? "today" : fmtDay(due)) : "Someday"}${a.time ? ` ${fmtTime(a.time)}` : ""}`); break;
       }
       case "block": {
-        const id = uid(); await rec.set("schedule/" + id, { id, date: k, start: /^\d{2}:\d{2}$/.test(a.start || "") ? a.start : "", end: /^\d{2}:\d{2}$/.test(a.end || "") ? a.end : "", title: String(a.title || "Block"), type: s.schedTypes.includes(a.kind) ? a.kind : "", notes: "", done: !!a.done, createdAt: Date.now() });
+        const id = uid(), st0 = /^\d{2}:\d{2}$/.test(a.start || "") ? a.start : ""; if (st0 && !/^\d{2}:\d{2}$/.test(a.end || "")) a.end = addMin(st0, a.kind === "Meeting" ? 30 : 60);
+        await rec.set("schedule/" + id, { id, date: k, start: st0, end: /^\d{2}:\d{2}$/.test(a.end || "") ? a.end : "", title: String(a.title || "Block"), type: s.schedTypes.includes(a.kind) ? a.kind : "", notes: "", done: !!a.done, createdAt: Date.now() });
         done.push(`📅 ${a.title} · ${fmtDay(k)}${a.start ? ` ${fmtTime(a.start)}` : ""}${a.end ? `–${fmtTime(a.end)}` : ""}`); break;
       }
       case "meal": { const d = await dayDoc(); d.meals = [...(d.meals || []), { id: uid(), meal: ["Breakfast","Lunch","Dinner","Snacks"].includes(a.meal) ? a.meal : "Snacks", name: String(a.name || "Food"), kcal: Math.round(num(a.kcal)), protein: Math.round(num(a.protein)) }]; await rec.set("days/" + k, d); done.push(`🍽 ${a.meal || "Meal"}: ${a.name}${a.kcal ? ` · ~${Math.round(num(a.kcal))} kcal` : ""}`); break; }
@@ -110,9 +111,53 @@ const cleanTask = t => {
     .replace(/^(remind me to|i\s+(have|need|got)\s+to|have to|need to|got to|gotta|i\s+must|must|i\s+should|should)\s+/i, "").trim();
   return x ? x[0].toUpperCase() + x.slice(1) : t;
 };
+// ---- dates and times in chat text ----
+const WD = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+const MEET_RE = /\b(meeting|meet(ing)? with|call with|calls? (at|on)|zoom|google meet|appointment|appt|interview|catch ?up|sync|standup|stand-up|demo|presentation|session with|lunch with|dinner with|coffee with)\b/i;
+const BLOCK_RE = /^(block|schedule|book|reserve|plan)\b|\bblock (my )?(time|calendar|out)\b/i;
+export function dateIn(l, k) {
+  if (/\bday after tomorrow\b/.test(l)) return addDays(k, 2);
+  if (/\b(tomorrow|tmrw|tmr)\b/.test(l)) return addDays(k, 1);
+  if (/\byesterday\b/.test(l)) return addDays(k, -1);
+  const m = /\b(next\s+)?(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(day|nesday|rsday|urday|sday)?\b/.exec(l);
+  if (m) { const want = WD.findIndex(w => w.startsWith(m[2].slice(0, 3))), [y, mo, d] = k.split("-").map(Number), cur = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
+    let diff = (want - cur + 7) % 7; if (diff === 0) diff = 7; if (m[1]) diff += diff < 7 ? 0 : 0; return addDays(k, diff); }
+  return k;
+}
+const hhmm = (h, m) => String(h).padStart(2, "0") + ":" + String(m || 0).padStart(2, "0");
+const to24 = (h, m, ap, hint) => { h = Number(h); m = Number(m || 0); ap = ap || hint;
+  if (ap === "pm" && h < 12) h += 12; else if (ap === "am" && h === 12) h = 0; else if (!ap && h >= 1 && h <= 7) h += 12; return h < 24 && m < 60 ? hhmm(h, m) : null; };
+export function timesIn(l) {
+  l = l.replace(/\bnoon\b/g, "12pm").replace(/\bmidnight\b/g, "12am").replace(/(\d)\s*\.\s*(\d{2})\s*(am|pm)/g, "$1:$2$3");
+  let start = null, end = null;
+  const r = /\b(?:from\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|to|till|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/.exec(l);
+  if (r && (r[3] || r[6] || r[2] || r[5] || /\b(at|from)\b/.test(l))) { const ap2 = r[6]; start = to24(r[1], r[2], r[3], !r[3] && ap2 && Number(r[1]) <= Number(r[4]) ? ap2 : null); end = to24(r[4], r[5], r[6], r[3] && !r[6] ? r[3] : null); }
+  if (!start) { const a = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/.exec(l) || /\b(?:at|@)\s*(\d{1,2})(?::(\d{2}))?\b(?!\s*(?:min|mins|minutes|h|hr|hrs|hours|steps|kg|bottles))/.exec(l) || /\b(\d{1,2}):(\d{2})\b/.exec(l);
+    if (a) start = to24(a[1], a[2], a[3]); }
+  if (!start && /\bmorning\b/.test(l)) start = "09:00"; else if (!start && /\bafternoon\b/.test(l)) start = "14:00"; else if (!start && /\bevening\b/.test(l)) start = "18:00";
+  const d = /\bfor\s+(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|minutes)\b/.exec(l) || /\bfor\s+(an|a|half an)\s+(hour)\b/.exec(l);
+  let dur = null; if (d) { const n = d[1] === "half an" ? 0.5 : /^an?$/.test(d[1]) ? 1 : Number(d[1]); dur = /^h/.test(d[2]) ? Math.round(n * 60) : Math.round(n); }
+  return { start, end, dur };
+}
+export const addMin = (t, m) => { const [h, mi] = t.split(":").map(Number), x = ((h * 60 + mi + m) % 1440 + 1440) % 1440; return hhmm(Math.floor(x / 60), x % 60); };
+export function looksLikeBlock(txt) { const l = String(txt).toLowerCase(); return (MEET_RE.test(l) || BLOCK_RE.test(l)) && !!timesIn(l).start; }
+function blockFrom(s, l, now, types) {
+  const t = timesIn(l), meet = MEET_RE.test(l); let date = dateIn(l, now.day);
+  if (date === now.day && !/\btoday|tonight\b/.test(l) && now.hm && t.start < now.hm) date = addDays(date, 1); // "meeting at 5" said at 11 PM means tomorrow
+  const kind = meet ? "Meeting" : /\bgym|workout|run\b/.test(l) ? "Gym" : /\b(focus|deep work)\b/.test(l) ? "Focus" : /\b(travel|flight|drive)\b/.test(l) ? "Travel" : /\b(personal|family)\b/.test(l) ? "Personal" : "Work";
+  const end = t.end || addMin(t.start, t.dur || (meet ? 30 : 60));
+  let title = s.replace(/^(please\s+)?(schedule|book|block|set up|setup|add|plan|reserve)\s+(a\s+|an\s+|my\s+)?(time\s+)?(for\s+)?/i, "")
+    .replace(/\b(on\s+)?(next\s+)?(today|tomorrow|tmrw|tmr|day after tomorrow|(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(day|nesday|rsday|urday|sday)?)\b/ig, "")
+    .replace(/\b(from\s+)?\d{1,2}([:.]\d{2})?\s*(am|pm)?\s*(-|–|to|till|until)\s*\d{1,2}([:.]\d{2})?\s*(am|pm)?/ig, "").replace(/\b(at|@)\s*\d{1,2}([:.]\d{2})?\s*(am|pm)?/ig, "").replace(/\b\d{1,2}([:.]\d{2})?\s*(am|pm)\b/ig, "")
+    .replace(/\bfor\s+(\d+(\.\d+)?\s*(h|hr|hrs|hour|hours|m|min|mins|minutes)|an hour|a hour|half an hour)\b/ig, "").replace(/\b(in the\s+)?(morning|afternoon|evening)\b/ig, "").replace(/\b(on|in|to)\s+(my\s+)?(google\s+)?calendar\b/ig, "").replace(/\b(google\s+)?calendar\b/ig, "")
+    .replace(/\s{2,}/g, " ").replace(/^[\s,:-]+|[\s,:-]+$/g, "").replace(/^(for|a|an)\s+/i, "").replace(/\s+(on|at|for)$/i, "").trim();
+  if (!title) title = meet ? "Meeting" : "Busy";
+  return { type: "block", title: title[0].toUpperCase() + title.slice(1), date, start: t.start, end, kind: types && types.includes(kind) ? kind : kind, done: false };
+}
 function localParseOne(txt, now) {
   const s = txt.trim(), l = s.toLowerCase(), n = (l.match(/(\d[\d,]*\.?\d*)/) || [])[1], v = n ? num(n.replace(/,/g, "")) : 0, k = now.day;
-  const date = /\byesterday\b/.test(l) ? addDays(k, -1) : /\btomorrow\b/.test(l) ? addDays(k, 1) : k;
+  const date = dateIn(l, k);
+  if (looksLikeBlock(s)) return [blockFrom(s, l, now)];
   if (/^(spent|paid|spend)\b/.test(l) && v) return [{ type: "expense", amount: v, note: s.replace(/^(spent|paid|spend)\s*₹?\s*[\d,.]+\s*(rs|rupees)?\s*(on|for)?\s*/i, "").replace(/\b(upi|cash|card|yesterday)\b/ig, "").trim(), date, mode: /\bcash\b/.test(l) ? "Cash" : /\bcard\b/.test(l) ? "Card" : "UPI", tags: [] }];
   if (/^(received|got|income|salary)\b/.test(l) && v) return [{ type: "income", amount: v, note: s.replace(/^\w+\s*₹?\s*[\d,.]+\s*(from)?\s*/i, ""), date, mode: "UPI", tags: [] }];
   if (/^focus\b/.test(l)) return [{ type: "focus", mins: v || 24, label: s.replace(/^focus\s*(\d+\s*(m|min|mins|minutes)?)?\s*(on|for)?\s*/i, "") }];

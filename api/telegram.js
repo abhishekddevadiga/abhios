@@ -2,7 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readBody, send, admin } from "./_lib/util.js";
 import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
-import { lastWeekReport, monthReport } from "./_lib/abhi.js";
+import { lastWeekReport, monthReport, looksLikeBlock } from "./_lib/abhi.js";
 import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
 
 const HELP = `<b>Just type what happened</b>, like a chat:
@@ -60,6 +60,8 @@ async function handle(upd) {
   if (process.env.ANTHROPIC_API_KEY) acts = await aiParse(st, userId, text, now).catch(e => { console.error("ai parse", e && e.status, e && e.message); return null; });
   const aiMissed = !!process.env.ANTHROPIC_API_KEY && (!acts || !acts.length);
   if (!acts || !acts.length) acts = localParse(text, now);
+  // Safety net: a meeting or time block with a time must land on the schedule, not the to-do list.
+  if (looksLikeBlock(text) && !acts.some(x => x.type === "block")) { const lp = localParse(text, now); if (lp.some(x => x.type === "block")) acts = [...acts.filter(x => x.type !== "todo"), ...lp.filter(x => x.type === "block")]; }
   const rec = recorder(st), lines = await applyActions(st, rec, acts, now);
   if (!lines.length) return sendTo(chatId, "I couldn't work out what to log. Try something like <code>spent 450 dinner</code> or <code>call CA tomorrow</code>. Type <code>help</code> for more.");
   await saveState(st, { last: { items: rec.items, at: Date.now(), what: lines.join("\n") } });
@@ -199,7 +201,7 @@ Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD
 {"type":"expense","amount":n,"tags":[tag names from list],"mode":"UPI"|"Cash"|"Card","note":"","date":""}
 {"type":"income","amount":n,"tags":[],"mode":"UPI","note":"","date":""}
 {"type":"todo","title":"","todoType":"Personal"|"Professional","priority":"urgent"|"high"|"medium"|"low","due":date or null,"time":""}  (no date mentioned = today's date; null only if he says someday/later; a trailing "!" = high, "!!" = urgent, "@work" = Professional)
-{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(s.schedTypes)},"done":false}  (meetings, appointments, time blocks; done:true if it already happened)
+{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(s.schedTypes)},"done":false}  (meetings, calls with people, appointments, interviews, "block/schedule X from 2 to 5". ALWAYS use block, never todo, when the message mentions a meeting/call/appointment/block AND a time. No end given: meeting = start + 30 min, other blocks = start + 60 min. Title like "Meeting with Ravi". done:true only if it already happened)
 {"type":"meal","meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks","name":"","kcal":estimate,"protein":estimate grams,"date":""}
 {"type":"water","glasses":n,"date":""}  (n = number of water bottles)
 {"type":"steps","steps":n,"date":""}  (steps to ADD)
