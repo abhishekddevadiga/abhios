@@ -17,7 +17,7 @@ const HELP = `<b>Just type what happened</b>, like a chat:
 • <code>today</code> · <code>tasks</code> · <code>done 2</code> · <code>backlog</code>
 • <code>money</code> (spent today and this month)
 • <code>week</code> · <code>last week</code> · <code>month</code> · <code>last month</code> for reports
-• <code>sleeping</code> when you go to bed, <code>awake</code> when you get up
+• <code>sleeping</code> when you go to bed (or <code>nap</code>), <code>awake</code> when you get up
 • <code>undo</code> takes back the last thing I saved`;
 
 export default async function handler(req, res) {
@@ -49,7 +49,8 @@ async function handle(upd) {
   if (/^\/?backlog$/.test(l)) return listBacklog(st, chatId, now);
   if (/^\/?(money|spent|spending|expenses?|how much (did i |have i )?spen[dt].*|spent (this month|today))$/.test(l)) return moneyReport(st, chatId, now);
   if (/^\/?undo$/.test(l)) return undo(st, chatId);
-  if (/^(sleeping|going to (sleep|bed)|gn|good ?night|sleep now|off to bed)$/.test(l)) return sleepStart(st, chatId, now);
+  if (/^(nap|napping|taking a nap|power nap|nap time)$/.test(l)) return sleepStart(st, chatId, now, "nap");
+  if (/^(sleeping|going to (sleep|bed)|gn|good ?night|sleep now|off to bed)$/.test(l)) return sleepStart(st, chatId, now, "night");
   if (/^(awake|woke up|i'?m (up|awake)|gm|good ?morning|wake up)$/.test(l)) return sleepEnd(st, chatId, now);
   const dm = /^(done|finished|tick)\s+(.+)$/.exec(l);
   if (dm) return doneTasks(st, chatId, now, dm[2]);
@@ -163,10 +164,11 @@ async function doneTasks(st, chatId, now, arg) {
   return sendTo(chatId, `${out.join("\n") || "Already done."}\n\n${open.length ? `${open.length} left today · ${total} pts so far` : `🎉 <b>Day cleared!</b> ${total} pts today.`}`);
 }
 
-async function sleepStart(st, chatId, now) {
+async function sleepStart(st, chatId, now, kind) {
   const s = (await st.get("settings/main")) || {};
   if (s.sleepActive && s.sleepActive.startedAt) return sendTo(chatId, `You're already asleep since ${fmtTime(localNow(TZ, new Date(s.sleepActive.startedAt)).hm)} 😴 Send <code>awake</code> when you get up.`);
-  s.sleepActive = { startedAt: Date.now() }; await st.set("settings/main", s);
+  s.sleepActive = { startedAt: Date.now(), kind }; await st.set("settings/main", s);
+  if (kind === "nap") return sendTo(chatId, `😴 Nap started at ${fmtTime(now.hm)}. Send <code>awake</code> when you get up.`);
   return sendTo(chatId, `🌙 Good night. Sleep started at ${fmtTime(now.hm)}.\nSend <code>awake</code> when you get up.`);
 }
 async function sleepEnd(st, chatId, now) {
@@ -175,6 +177,13 @@ async function sleepEnd(st, chatId, now) {
   const end = Date.now(), mins = Math.round((end - a.startedAt) / 60000);
   s.sleepActive = null; await st.set("settings/main", s);
   if (mins < 10) return sendTo(chatId, "That was under 10 minutes, so I didn't save it.");
+  const sh = Number(localNow(TZ, new Date(a.startedAt)).hm.slice(0, 2));
+  if (a.kind === "nap" || (!a.kind && sh >= 9 && sh < 20 && mins < 240)) {
+    const nk = localNow(TZ, new Date(a.startedAt)).day, nd = { date: nk, meals: [], gym: [], ...((await st.get("days/" + nk)) || {}) };
+    nd.naps = [...(Array.isArray(nd.naps) ? nd.naps : []), { id: uid(), start: localNow(TZ, new Date(a.startedAt)).hm, end: now.hm, mins }];
+    await st.set("days/" + nk, nd);
+    return sendTo(chatId, `☀️ Nap saved: <b>${fmtDur(mins)}</b> (${fmtTime(localNow(TZ, new Date(a.startedAt)).hm)} → ${fmtTime(now.hm)}).`);
+  }
   const k = now.day, d = { date: k, meals: [], gym: [], ...((await st.get("days/" + k)) || {}) };
   d.bed = localNow(TZ, new Date(a.startedAt)).hm; d.wake = now.hm; d.sleep = Math.round(mins / 60 * 100) / 100; d.sleepStart = a.startedAt; d.sleepEnd = end;
   await st.set("days/" + k, d);

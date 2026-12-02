@@ -1367,7 +1367,7 @@ function periodStats(from,to){
   const scores=ks.map(k=>dayScore(k)), got=ks.map((k,i)=>({k,s:scores[i]})).filter(x=>x.s);
   const best=got.length?got.reduce((a,b)=>b.s.score>a.s.score?b:a):null, worst=got.length?got.reduce((a,b)=>b.s.score<a.s.score?b:a):null;
   const sl=ks.map(k=>({k,m:sleepMins(day(k))})).filter(x=>x.m), bedK=ks.filter(k=>day(k).bed), wakeK=ks.filter(k=>day(k).wake);
-  const md=ks.map(k=>num(day(k).mood)).filter(Boolean);
+  const md=ks.map(k=>num(day(k).mood)).filter(Boolean), napsAll=ks.flatMap(k=>napsOf(day(k)));
   const wat=ks.map(k=>num(day(k).water)), stp=ks.map(k=>num(day(k).steps)).filter(Boolean);
   const food=ks.map(k=>foodTotals(k)).filter(f=>f.kcal);
   const wts=weights().filter(w=>inR(w.date));
@@ -1387,7 +1387,7 @@ function periodStats(from,to){
   return {from, to, all, ks, scores, days:ks.length, avgScore:Math.round(avg(got.map(x=>x.s.score))), best, worst,
     sleep:avg(sl.map(x=>x.m))/60, sleepNights:sl.length, longest:sl.length?sl.reduce((a,b)=>b.m>a.m?b:a):null, shortest:sl.length?sl.reduce((a,b)=>b.m<a.m?b:a):null,
     bed:bedK.length?fromMin(avg(bedK.map(k=>off20(day(k).bed)))+1200):null, wake:wakeK.length?fromMin(avg(wakeK.map(k=>off20(day(k).wake)))+1200):null,
-    mood:avg(md), moodDays:md.length, water:avg(wat), waterFull:wat.filter(w=>w>=(g.water||4)).length, steps:avg(stp), stepDays:stp.length,
+    mood:avg(md), moodDays:md.length, naps:napsAll.length, napMins:napsAll.reduce((a,n)=>a+num(n.mins),0), water:avg(wat), waterFull:wat.filter(w=>w>=(g.water||4)).length, steps:avg(stp), stepDays:stp.length,
     kcal:avg(food.map(f=>f.kcal)), protein:avg(food.map(f=>f.protein)), foodDays:food.length,
     wStart:wts[0]||null, wEnd:wts[wts.length-1]||null,
     spent, recv, prevSpent, byTag, bigSpend, entries:money.length, gymDays, prs,
@@ -1446,7 +1446,7 @@ views.week = { html(){
   <section class="card peach"><div class="card-h"><h2>What slipped</h2></div>${slipped.length?`<div class="list">${slipped.map(x=>`<div class="item"><span class="grow small">${esc(x)}</span></div>`).join("")}</div>`:`<p class="empty">Nothing major. Good ${r.isM?"month":"week"}.</p>`}</section>
   <section class="card"><div class="card-h"><h2>Sleep</h2><span class="tiny muted">${st.sleepNights} ${st.sleepNights===1?"night":"nights"} logged</span></div><div class="list">
     ${line("Average",st.sleep?fmtDur(Math.round(st.sleep*60)):"–")}${line("Usual bedtime",st.bed?fmtTime(st.bed):"–")}${line("Usual wake-up",st.wake?fmtTime(st.wake):"–")}
-    ${st.longest?line(`Longest · ${esc(fmtShort(st.longest.k))}`,fmtDur(st.longest.m)):""}${st.shortest&&st.sleepNights>1?line(`Shortest · ${esc(fmtShort(st.shortest.k))}`,fmtDur(st.shortest.m)):""}</div></section>
+    ${st.longest?line(`Longest · ${esc(fmtShort(st.longest.k))}`,fmtDur(st.longest.m)):""}${st.shortest&&st.sleepNights>1?line(`Shortest · ${esc(fmtShort(st.shortest.k))}`,fmtDur(st.shortest.m)):""}${line("Naps",st.naps?`${st.naps} · ${fmtDur(st.napMins)}`:"–")}</div></section>
   <section class="card"><div class="card-h"><h2>Body & food</h2></div><div class="list">
     ${line("Water a day",`${st.water.toFixed(1)} bottles`)}${line("Steps a day",st.stepDays?n0(st.steps):"–")}${line("Calories a day",st.foodDays?`${n0(st.kcal)} <span class="tiny muted">/ ${n0(g.kcal||2200)}</span>`:"–")}${line("Protein a day",st.foodDays?`${n0(st.protein)} g`:"–")}
     ${line("Weight",st.wEnd?`${num(st.wEnd.weight)} kg${wch!=null?` <span class="tiny muted">${wch>0?"+":wch<0?"−":"±"}${Math.abs(wch).toFixed(1)}</span>`:""}`:"–")}${line("Gym days",`${st.gymDays} / ${st.days}`)}</div>
@@ -1490,7 +1490,7 @@ ${JSON.stringify(rpSummary(st(),r))}`,{cache:false});
 function rpSummary(st, r){
   const nm=id=>id==="_none"?"Untagged":(tagById(id)||{}).name||id;
   return {period:`${r.from} to ${r.to}`, kind:r.isM?"month":"week", daysSoFar:st.days, avgLifeScore:st.avgScore, bestDay:st.best&&{day:st.best.k,score:st.best.s.score}, worstDay:st.worst&&{day:st.worst.k,score:st.worst.s.score},
-    sleep:{avgHours:+st.sleep.toFixed(1), usualBed:st.bed, usualWake:st.wake, nights:st.sleepNights}, avgMood:+st.mood.toFixed(1),
+    sleep:{avgHours:+st.sleep.toFixed(1), usualBed:st.bed, usualWake:st.wake, nights:st.sleepNights, naps:st.naps, napMinutes:st.napMins}, avgMood:+st.mood.toFixed(1),
     water:{avgBottles:+st.water.toFixed(1), goal:settings().goals.water, fullDays:st.waterFull}, steps:{avg:Math.round(st.steps), goal:settings().goals.steps},
     food:{avgKcal:Math.round(st.kcal), kcalGoal:settings().goals.kcal, avgProtein:Math.round(st.protein), daysLogged:st.foodDays}, weight:st.wEnd?{start:num(st.wStart.weight), end:num(st.wEnd.weight)}:null,
     gym:{days:st.gymDays, newBests:st.prs}, money:{spent:st.spent, received:st.recv, previousPeriodSpent:st.prevSpent, byTag:Object.fromEntries(Object.entries(st.byTag).map(([id,v])=>[nm(id),v]))},
@@ -1911,6 +1911,9 @@ const fromMin = m => { m=((Math.round(m)%1440)+1440)%1440; return String(Math.fl
 const off20 = t => (toMin(t)-1200+1440)%1440;            // minutes after 8 PM, so a night never wraps
 const slGoal = () => { const g=settings().goals; return {h:num(g.sleepH)||8, bed:g.bedT||"23:00", wake:g.wakeT||"07:00"}; };
 function sleepMins(d){ if(d&&d.bed&&d.wake){ const m=(toMin(d.wake)-toMin(d.bed)+1440)%1440; return m||null; } return d&&num(d.sleep)?Math.round(num(d.sleep)*60):null; }
+const napsOf = d => (d&&Array.isArray(d.naps))?d.naps:[];
+const napMins = d => napsOf(d).reduce((a,n)=>a+num(n.mins),0);
+const napRule = (startMs, mins) => { const h=new Date(startMs).getHours(); return h>=9 && h<20 && mins<240; };
 const fmtDur = m => m==null?"–":Math.floor(m/60)?`${Math.floor(m/60)}h${m%60?` ${m%60}m`:""}`:`${m%60}m`;
 let SLW = 0;
 function usualTimes(){
@@ -1928,16 +1931,24 @@ function sleepForm(k){
     <label class="f">Woke up<input type="time" class="sl-wake" value="${wake}"></label>
     <div class="sl-foot"><span class="sl-dur"><strong>${fmtDur(m)}</strong> of sleep</span><button type="button" class="btn sm" data-slsave>${d.bed&&d.wake?"Update":"Save sleep"}</button></div></div>`;
 }
+function napList(k){ const ns=napsOf(day(k));
+  return `<div class="list" id="nap-list">${ns.map(n=>`<div class="item"><span class="grow small">😴 ${esc(fmtTime(n.start))} – ${esc(fmtTime(n.end))}</span><strong class="small">${fmtDur(num(n.mins))}</strong><button type="button" class="x" data-napdel="${esc(n.id)}" aria-label="Delete nap">×</button></div>`).join("")||`<p class="tiny muted mt0">No naps this day.</p>`}</div>`; }
 function sleepSheet(k){
-  sheet("Sleep · night before "+fmtDay(k), `<div class="stack">${sleepForm(k)}
+  sheet("Sleep · "+fmtDay(k), `<div class="stack"><span class="eyebrow">Night (ended this morning)</span>${sleepForm(k)}
+    <span class="eyebrow">Naps</span>${napList(k)}
+    <div class="slform napform"><label class="f">Nap from<input type="time" id="nap-a"></label><label class="f">To<input type="time" id="nap-b"></label><div class="sl-foot"><span class="tiny muted">Any sleep during the day</span><button type="button" class="btn sm" id="nap-add">Add nap</button></div></div>
     <span class="eyebrow">How did you sleep?</span><div class="chips">${["Badly","Okay","Well","Great"].map((l,i)=>`<button type="button" class="chip" data-slq="${i+1}" aria-pressed="${num(day(k).sleepQ)===i+1}">${l}</button>`).join("")}</div>
     ${day(k).bed||day(k).sleep?`<button type="button" class="btn ghost full" data-sldel="${k}">Clear this night</button>`:""}</div>`, (root,close)=>{
-      root.addEventListener("click",e=>{ const q=e.target.closest("[data-slq]"); if(q){ const v=+q.dataset.slq; mutDay(k,d=>d.sleepQ=num(d.sleepQ)===v?null:v); $$("[data-slq]",root).forEach(b=>b.setAttribute("aria-pressed",+b.dataset.slq===num(day(k).sleepQ))); }
+      const refresh=()=>{ const l=$("#nap-list",root); if(l) l.outerHTML=napList(k); };
+      $("#nap-add",root).onclick=()=>{ const a=$("#nap-a",root).value, b=$("#nap-b",root).value; if(!a||!b) return toast("Add both times"); const m=(toMin(b)-toMin(a)+1440)%1440; if(!m) return;
+        mutDay(k,d=>{ d.naps=[...napsOf(d),{id:uid(),start:a,end:b,mins:m}].sort((x,y)=>x.start.localeCompare(y.start)); }); $("#nap-a",root).value=""; $("#nap-b",root).value=""; refresh(); toast(`Nap saved: ${fmtDur(m)}`); };
+      root.addEventListener("click",e=>{ const nd=e.target.closest("[data-napdel]"); if(nd){ const id=nd.dataset.napdel; mutDay(k,d=>{ d.naps=napsOf(d).filter(n=>n.id!==id); }); refresh(); return; }
+        const q=e.target.closest("[data-slq]"); if(q){ const v=+q.dataset.slq; mutDay(k,d=>d.sleepQ=num(d.sleepQ)===v?null:v); $$("[data-slq]",root).forEach(b=>b.setAttribute("aria-pressed",+b.dataset.slq===num(day(k).sleepQ))); }
         if(e.target.closest("[data-slsave]")) setTimeout(close,150);
         if(e.target.closest("[data-sldel]")){ mutDay(k,d=>{ delete d.bed; delete d.wake; d.sleep=null; delete d.sleepQ; }); close(); } });
   });
 }
-document.addEventListener("input", e=>{ const f=e.target.closest(".slform"); if(!f) return; const m=sleepMins({bed:$(".sl-bed",f).value, wake:$(".sl-wake",f).value}); $(".sl-dur",f).innerHTML=`<strong>${fmtDur(m)}</strong> of sleep`; });
+document.addEventListener("input", e=>{ const f=e.target.closest(".slform"); if(!f||f.classList.contains("napform")) return; const m=sleepMins({bed:$(".sl-bed",f).value, wake:$(".sl-wake",f).value}); $(".sl-dur",f).innerHTML=`<strong>${fmtDur(m)}</strong> of sleep`; });
 document.addEventListener("click", e=>{
   const sv=e.target.closest("[data-slsave]"); if(sv){ const f=sv.closest(".slform"), k=f.dataset.k, bed=$(".sl-bed",f).value, wake=$(".sl-wake",f).value; if(!bed||!wake) return toast("Add both times");
     const m=sleepMins({bed,wake}); mutDay(k,d=>{ d.bed=bed; d.wake=wake; d.sleep=Math.round(m/60*100)/100; }); toast(`Saved: ${fmtDur(m)} of sleep`); return; }
@@ -1949,68 +1960,96 @@ document.addEventListener("click", e=>{
     sheet("Sleep goal", `<form class="form" id="slg"><label class="f">Hours a night<input type="number" step="0.5" id="slg-h" value="${g.h}"></label><label class="f">Target bed time<input type="time" id="slg-b" value="${g.bed}"></label><label class="f">Target wake time<input type="time" id="slg-w" value="${g.wake}"></label><button class="btn full">Save</button></form>`, (root,close)=>{
       $("#slg",root).onsubmit=ev=>{ ev.preventDefault(); Object.assign(S.settings.goals,{sleepH:num($("#slg-h",root).value)||8, bedT:$("#slg-b",root).value||"23:00", wakeT:$("#slg-w",root).value||"07:00"}); saveSettings(); close(); toast("Sleep goal saved"); }; }); }
 });
-function sleepChart(ws){
-  const g=slGoal(), wide=matchMedia("(min-width:760px)").matches, W=wide?700:360, H=wide?320:300, L=wide?52:44, R=8, T=28, B=30, cw=(W-L-R)/7;
-  const days7=[...Array(7)].map((_,i)=>day(addDays(ws,i)));
-  const pts=[]; days7.forEach(d=>{ if(d.bed) pts.push(off20(d.bed)); if(d.wake) pts.push(off20(d.wake)); }); if(!pts.length) pts.push(off20("23:00"),off20("07:00"));
-  const lo=Math.max(0,Math.floor((Math.min(...pts)-60)/120)*120), hi=Math.min(1440,Math.ceil((Math.max(...pts)+30)/120)*120), span=hi-lo;
-  const y=m=>T+(Math.min(hi,Math.max(lo,m))-lo)/span*(H-T-B);
-  let grid="";
-  for(let h=lo;h<=hi;h+=120){ const yy=y(h); grid+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" class="sc-grid"/><text x="${L-6}" y="${yy+4}" text-anchor="end" class="sc-ax">${fmtTime(fromMin(1200+h)).replace(":00","")}</text>`; }
-  let bars="";
-  for(let i=0;i<7;i++){ const k=addDays(ws,i), d=day(k), m=sleepMins(d), cx=L+cw*i+cw/2, bw=Math.min(40,cw*.55);
-    { const nk=addDays(k,-1); bars+=`<text x="${cx}" y="${H-12}" text-anchor="middle" class="sc-ax ${k===todayKey()?"sc-today":""}">${parseKey(nk).toLocaleDateString("en-IN",{weekday:"short"})+(wide?" "+parseKey(nk).getDate():"")}</text>`; }
-    if(!m && !d.bed) continue;
-    const exact=!!(d.bed&&d.wake), b0=d.bed?off20(d.bed):off20("07:00")-(m||0), b1=d.wake?off20(d.wake):(d.bed?null:off20("07:00"));
-    if(b1==null){ bars+=`<circle cx="${cx}" cy="${y(b0)}" r="5" class="sc-dot"/>`; continue; }
-    const y0=y(b0), y1=y(Math.max(b1,b0+10)), cls="good";
-    bars+=`<g class="sc-bar ${cls} ${exact?"":"est"}" data-sledit="${k}" role="button" aria-label="${fmtDay(k)}: ${fmtDur(m)}${exact?`, ${fmtTime(d.bed)} to ${fmtTime(d.wake)}`:""}"><rect x="${cx-bw/2}" y="${y0}" width="${bw}" height="${y1-y0}" rx="${Math.min(10,bw/2)}"/><text x="${cx}" y="${y0-7}" text-anchor="middle" class="sc-lab">${fmtDur(m)}</text></g>`;
-  }
-  return `<svg class="schart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Sleep this week: bars show when you slept and for how long">${grid}${bars}</svg>`;
+function slDays(ws){ return [...Array(7)].map((_,i)=>addDays(ws,i)); }
+function slDayLab(k, wide){ const d=parseKey(k); return d.toLocaleDateString("en-IN",{weekday:"short"})+(wide?" "+d.getDate():""); }
+// Graph 1: how long you slept each day (night + naps stacked)
+function sleepDurChart(ws){
+  const wide=matchMedia("(min-width:600px)").matches, W=wide?700:360, H=wide?260:230, L=wide?40:34, R=8, T=24, B=28, ks=slDays(ws), cw=(W-L-R)/7;
+  const vals=ks.map(k=>({k, n:sleepMins(day(k))||0, p:napMins(day(k))}));
+  const max=Math.max(480, ...vals.map(v=>v.n+v.p)), top=Math.ceil(max/120)*120, y=m=>H-B-(m/top)*(H-T-B);
+  let g=""; for(let h=0;h<=top;h+=120){ const yy=y(h); g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" class="sc-grid"/><text x="${L-6}" y="${yy+4}" text-anchor="end" class="sc-ax">${h/60}h</text>`; }
+  const got=vals.filter(v=>v.n+v.p); if(got.length){ const av=got.reduce((a,v)=>a+v.n+v.p,0)/got.length, ya=y(av);
+    g+=`<line x1="${L}" x2="${W-R}" y1="${ya}" y2="${ya}" class="sc-avg"/>`; }
+  let bars=""; vals.forEach((v,i)=>{ const cx=L+cw*i+cw/2, bw=Math.min(38,cw*.58), tot=v.n+v.p;
+    bars+=`<text x="${cx}" y="${H-9}" text-anchor="middle" class="sc-ax ${v.k===todayKey()?"sc-today":""}">${slDayLab(v.k,wide)}</text>`;
+    if(!tot) return;
+    const yN=y(v.n), yT=y(tot);
+    bars+=`<g class="sc-bar" data-sledit="${v.k}" role="button" aria-label="${fmtDay(v.k)}: ${fmtDur(tot)} total${v.p?`, naps ${fmtDur(v.p)}`:""}">`+
+      (v.n?`<rect x="${cx-bw/2}" y="${yN}" width="${bw}" height="${H-B-yN}" rx="6"/>`:"")+
+      (v.p?`<rect class="nap" x="${cx-bw/2}" y="${yT}" width="${bw}" height="${Math.max(3,yN-yT-(v.n?2:0))}" rx="6"/>`:"")+
+      `<text x="${cx}" y="${yT-6}" text-anchor="middle" class="sc-lab">${fmtDur(tot)}</text></g>`; });
+  return `<svg class="schart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Total sleep per day">${g}${bars}</svg>`;
+}
+// Graph 2: when you slept. One row per day, 8 PM the night before to 8 PM that day.
+function sleepWhenChart(ws){
+  const wide=matchMedia("(min-width:600px)").matches, W=wide?700:360, L=wide?62:50, R=10, T=22, rh=wide?34:30, ks=slDays(ws), H=T+rh*7+8, span=1440, x=m=>L+Math.max(0,Math.min(span,m))/span*(W-L-R);
+  let g=""; for(let h=0;h<=1440;h+=240){ const xx=x(h); g+=`<line x1="${xx}" x2="${xx}" y1="${T-4}" y2="${H-6}" class="sc-grid"/><text x="${xx}" y="${T-9}" text-anchor="${h===0?"start":h===1440?"end":"middle"}" class="sc-ax">${fmtTime(fromMin(1200+h)).replace(":00","").replace(" ","")}</text>`; }
+  let rows=""; ks.forEach((k,i)=>{ const d=day(k), yy=T+rh*i, bh=rh-12, cy=yy+rh/2;
+    rows+=`<text x="${L-8}" y="${cy+4}" text-anchor="end" class="sc-ax ${k===todayKey()?"sc-today":""}">${slDayLab(k,wide)}</text><line x1="${L}" x2="${W-R}" y1="${cy}" y2="${cy}" class="sc-row"/>`;
+    if(d.bed&&d.wake){ let b0=off20(d.bed), b1=off20(d.wake); if(b1<=b0) b1=b0+((toMin(d.wake)-toMin(d.bed)+1440)%1440);
+      rows+=`<g class="sc-bar" data-sledit="${k}" role="button" aria-label="${fmtDay(k)}: night ${fmtTime(d.bed)} to ${fmtTime(d.wake)}"><rect x="${x(b0)}" y="${cy-bh/2}" width="${Math.max(4,x(b1)-x(b0))}" height="${bh}" rx="${bh/2}"/>${x(b1)-x(b0)>(wide?110:96)?`<text x="${(x(b0)+x(b1))/2}" y="${cy+4}" text-anchor="middle" class="sc-in">${fmtTime(d.bed).replace(" ","")}–${fmtTime(d.wake).replace(" ","")}</text>`:""}</g>`; }
+    napsOf(d).forEach(n=>{ if(!n.start||!n.end) return; const a0=off20(n.start), a1=a0+((toMin(n.end)-toMin(n.start)+1440)%1440);
+      rows+=`<g class="sc-bar" data-sledit="${k}" role="button" aria-label="${fmtDay(k)}: nap ${fmtTime(n.start)} to ${fmtTime(n.end)}"><rect class="nap" x="${x(a0)}" y="${cy-bh/2}" width="${Math.max(4,x(a1)-x(a0))}" height="${bh}" rx="${bh/2}"/></g>`; });
+  });
+  return `<svg class="schart" viewBox="0 0 ${W} ${H}" role="img" aria-label="When you slept each day">${g}${rows}</svg>`;
 }
 function sleepView(){
   const k=todayKey(), d=day(k), m=sleepMins(d);
   const ws=addDays(k,-6+SLW*7), ks=[...Array(7)].map((_,i)=>addDays(ws,i)).filter(x=>x<=k);
-  const ms=ks.map(x=>sleepMins(day(x))).filter(Boolean), ex=ks.filter(x=>day(x).bed&&day(x).wake);
+  const ms=ks.map(x=>sleepMins(day(x))).filter(Boolean), ex=ks.filter(x=>day(x).bed&&day(x).wake), has=ks.some(x=>sleepMins(day(x))||napMins(day(x)));
+  const nps=ks.flatMap(x=>napsOf(day(x))), npm=nps.reduce((a,n)=>a+num(n.mins),0);
   const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
   const avgBed=ex.length?fromMin(avg(ex.map(x=>off20(day(x).bed)))+1200):null, avgWake=ex.length?fromMin(avg(ex.map(x=>off20(day(x).wake)))+1200):null;
   const spread=ex.length>1?Math.round((Math.max(...ex.map(x=>off20(day(x).bed)))-Math.min(...ex.map(x=>off20(day(x).bed))))/2):null;
   const prev7=[...Array(7)].map((_,i)=>sleepMins(day(addDays(k,-1-i)))).filter(Boolean), base=prev7.length?Math.round(avg(prev7)):null;
   const tile2=(l,v,sub2="")=>`<div class="tile"><span class="eyebrow">${l}</span><span class="v">${v}</span>${sub2?`<span class="tiny muted">${sub2}</span>`:""}</div>`;
-  const recent=[...Array(14)].map((_,i)=>addDays(k,-i)).filter(x=>sleepMins(day(x)));
+  const recent=[...Array(14)].map((_,i)=>addDays(k,-i)).filter(x=>sleepMins(day(x))||napMins(day(x)));
   return `${sleepButton(true)}
     <section class="card"><div class="card-h"><h2>Last sleep</h2><button class="btn ghost sm" data-sledit="${k}">${m?"Edit":"Add by hand"}</button></div>
       ${m?`<div class="row between" style="align-items:flex-end"><div><div class="big">${fmtDur(m)}</div><span class="small muted">${d.bed&&d.wake?`${fmtTime(d.bed)} → ${fmtTime(d.wake)}`:"Hours only"}</span></div>
         ${base?`<span class="small muted">${Math.abs(m-base)<15?"About your usual":`${fmtDur(Math.abs(m-base))} ${m>base?"more":"less"} than your 7-day average`}</span>`:""}</div>`
       :`<p class="empty">Nothing saved for last night yet. Use the sleep button, or add the times by hand.</p>`}</section>
-    <section class="card"><div class="card-h"><h2>${SLW===0?"Last 7 nights":`${fmtDay(ws)} – ${fmtDay(addDays(ws,6))}`}</h2><div class="row"><button class="icon-btn" data-slw="-1" aria-label="Previous week">‹</button><button class="icon-btn" data-slw="1" aria-label="Next week" ${SLW===0?"disabled":""}>›</button></div></div>
-      ${ms.length?sleepChart(ws):`<p class="empty">No sleep saved in these 7 nights.</p>`}
-      <span class="tiny muted">Each bar is one night, from when you slept to when you woke up. Tap a bar to fix it.</span></section>
-    <div class="tiles">${tile2("Avg sleep",ms.length?fmtDur(Math.round(avg(ms))):"–",ms.length?`${ms.length} night${ms.length===1?"":"s"}`:"")}${tile2("Avg sleep time",avgBed?fmtTime(avgBed):"–",spread!=null?`varies ± ${fmtDur(spread)}`:"")}${tile2("Avg wake-up",avgWake?fmtTime(avgWake):"–")}${tile2("Range",ms.length?`${fmtDur(Math.min(...ms))} – ${fmtDur(Math.max(...ms))}`:"–","shortest to longest")}</div>
-    <section class="card"><div class="card-h"><h2>Recent nights</h2></div>
-      ${recent.length?`<div class="list">${recent.map(x=>{ const dx=day(x), mx=sleepMins(dx); return `<button class="item tap" data-sledit="${x}" style="width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0;font:inherit;color:inherit"><div class="grow"><strong>${esc(x===k?"Last night":fmtDay(addDays(x,-1))+" night")}</strong><div class="tiny muted">${dx.bed&&dx.wake?`${fmtTime(dx.bed)} → ${fmtTime(dx.wake)}`:"Hours only"}${dx.sleepQ?" · "+["Badly","Okay","Well","Great"][dx.sleepQ-1]:""}</div></div><span class="num">${fmtDur(mx)}</span></button>`; }).join("")}</div>`
+    <div class="row between sl-wk"><button class="icon-btn" data-slw="-1" aria-label="Previous week">‹ Prev</button><strong>${SLW===0?"Last 7 days":`${esc(fmtShort(ws))} – ${esc(fmtShort(addDays(ws,6)))}`}</strong><button class="icon-btn" data-slw="1" aria-label="Next week" ${SLW===0?"disabled style=\"opacity:.35\"":""}>Next ›</button></div>
+    <section class="card"><div class="card-h"><h2>How long you slept</h2>${has?`<span class="tiny muted">avg ${fmtDur(Math.round(ks.map(x=>(sleepMins(day(x))||0)+napMins(day(x))).filter(Boolean).reduce((p,q,_,arr)=>p+q/arr.length,0)))} a day</span>`:""}</div>
+      ${has?sleepDurChart(ws):`<p class="empty">No sleep saved in these 7 days.</p>`}
+      <span class="tiny muted"><i class="sc-key"></i>Night <i class="sc-key nap" style="margin-left:10px"></i>Naps · dashed line is your average. Tap a bar to fix it.</span></section>
+    <section class="card"><div class="card-h"><h2>When you slept</h2></div>
+      ${has?sleepWhenChart(ws):`<p class="empty">Nothing to show yet.</p>`}
+      <span class="tiny muted">Each row is one day, from 8 PM the night before to 8 PM. The night ends that morning, naps are in yellow.</span></section>
+    <div class="tiles">${tile2("Avg sleep",ms.length?fmtDur(Math.round(avg(ms))):"–",ms.length?`${ms.length} night${ms.length===1?"":"s"}`:"")}${tile2("Avg sleep time",avgBed?fmtTime(avgBed):"–",spread!=null?`varies ± ${fmtDur(spread)}`:"")}${tile2("Avg wake-up",avgWake?fmtTime(avgWake):"–")}${tile2("Naps",nps.length?fmtDur(npm):"–",nps.length?`${nps.length} nap${nps.length===1?"":"s"} this week`:"none this week")}</div>
+    <section class="card"><div class="card-h"><h2>Recent days</h2></div>
+      ${recent.length?`<div class="list">${recent.map(x=>{ const dx=day(x), mx=sleepMins(dx); return `<button class="item tap" data-sledit="${x}" style="width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0;font:inherit;color:inherit"><div class="grow"><strong>${esc(x===k?"Today":fmtDay(x))}</strong><div class="tiny muted">${mx?(dx.bed&&dx.wake?`Night ${fmtTime(dx.bed)} → ${fmtTime(dx.wake)}`:"Night, hours only"):"No night saved"}${napsOf(dx).length?` · ${napsOf(dx).length===1?"nap":napsOf(dx).length+" naps"} ${fmtDur(napMins(dx))}`:""}${dx.sleepQ?" · "+["Badly","Okay","Well","Great"][dx.sleepQ-1]:""}</div></div><span class="num">${fmtDur((mx||0)+napMins(dx))}</span></button>`; }).join("")}</div>`
         :`<p class="empty">No nights saved yet. Tap "Going to sleep" when you sleep and "I'm awake" when you wake up.</p>`}</section>`;
 }
 
 const slActive = () => { const a=settings().sleepActive; return a&&a.startedAt?a:null; };
-function startSleep(){ S.settings.sleepActive={startedAt:Date.now()}; saveSettings(); toast(`Good night 🌙 Sleeping since ${fmtTime(hmOf(Date.now()))}`); }
+const isDaytime = () => { const h=new Date().getHours(); return h>=9 && h<20; };
+function startSleep(kind){ kind=kind||(isDaytime()?"nap":"night"); S.settings.sleepActive={startedAt:Date.now(), kind}; saveSettings();
+  toast(kind==="nap"?`Nap started at ${fmtTime(hmOf(Date.now()))} 😴`:`Good night 🌙 Sleeping since ${fmtTime(hmOf(Date.now()))}`); }
 function endSleep(){
   const a=slActive(); if(!a) return; const end=Date.now(), mins=Math.round((end-a.startedAt)/60000);
   S.settings.sleepActive=null; saveSettings();
   if(mins<10){ toast("Under 10 minutes, so it wasn't saved"); return; }
   const k=todayKey(), prev=structuredClone(day(k));
+  if(a.kind==="nap" || (!a.kind && napRule(a.startedAt, mins))){
+    const sk=key(new Date(a.startedAt)); const pv=structuredClone(day(sk));
+    mutDay(sk,d=>{ d.naps=[...napsOf(d),{id:uid(),start:hmOf(a.startedAt),end:hmOf(end),mins}]; });
+    toast(`Nap saved: ${fmtDur(mins)}`, ()=>{ S.days[sk]=pv; put("days/"+sk, pv); S.settings.sleepActive=a; saveSettings(); }); return; }
   mutDay(k,d=>{ d.bed=hmOf(a.startedAt); d.wake=hmOf(end); d.sleep=Math.round(mins/60*100)/100; d.sleepStart=a.startedAt; d.sleepEnd=end; });
   toast(`Good morning ☀️ You slept ${fmtDur(mins)}`, ()=>{ S.days[k]=prev; put("days/"+k, prev); S.settings.sleepActive=a; saveSettings(); });
 }
 function sleepButton(big){
   const a=slActive();
   if(a){ const m=Math.round((Date.now()-a.startedAt)/60000);
-    return `<section class="card night slnow ${big?"":"compact"}"><div class="row between" style="flex-wrap:nowrap;gap:12px"><div><div class="eyebrow" style="opacity:.7">Sleeping since ${fmtTime(hmOf(a.startedAt))}</div><div class="big" id="sl-elapsed">${fmtDur(m)}</div></div>
+    const nap=a.kind==="nap";
+    return `<section class="card night slnow ${big?"":"compact"}"><div class="row between" style="flex-wrap:nowrap;gap:12px"><div><div class="eyebrow" style="opacity:.7">${nap?"Napping":"Sleeping"} since ${fmtTime(hmOf(a.startedAt))} · <button class="link sl-kind" data-slkind="${nap?"night":"nap"}">${nap?"it's my night sleep":"it's a nap"}</button></div><div class="big" id="sl-elapsed">${fmtDur(m)}</div></div>
       <button class="btn slbtn wake" data-slwake>☀️ I'm awake</button></div></section>`; }
   const lk=[...Array(3)].map((_,i)=>addDays(todayKey(),-i)).find(x=>sleepMins(day(x)));
-  return `<button class="slbar" data-slstart><span class="slbar-i">🌙</span><span class="grow"><strong>Going to sleep</strong><span class="tiny muted">${lk?`Last sleep ${fmtDur(sleepMins(day(lk)))}${day(lk).bed&&day(lk).wake?` · ${fmtTime(day(lk).bed)} → ${fmtTime(day(lk).wake)}`:""}`:"Tap when you sleep, tap again when you wake up"}</span></span><span class="slbar-go">Start</span></button>`;
+  if(isDaytime()) return `<div class="slbar-wrap"><button class="slbar" data-slstart="nap"><span class="slbar-i">😴</span><span class="grow"><strong>Taking a nap</strong><span class="tiny muted">Tap now, tap again when you wake up</span></span><span class="slbar-go">Start</span></button><button class="link tiny sl-alt" data-slstart="night">Going to sleep for the night instead</button></div>`;
+  return `<button class="slbar" data-slstart="night"><span class="slbar-i">🌙</span><span class="grow"><strong>Going to sleep</strong><span class="tiny muted">${lk?`Last sleep ${fmtDur(sleepMins(day(lk)))}${day(lk).bed&&day(lk).wake?` · ${fmtTime(day(lk).bed)} → ${fmtTime(day(lk).wake)}`:""}`:"Tap when you sleep, tap again when you wake up"}</span></span><span class="slbar-go">Start</span></button>`;
 }
-document.addEventListener("click", e=>{ if(e.target.closest("[data-slstart]")) return startSleep(); if(e.target.closest("[data-slwake]")) return endSleep(); });
+document.addEventListener("click", e=>{ const st=e.target.closest("[data-slstart]"); if(st) return startSleep(st.dataset.slstart); if(e.target.closest("[data-slwake]")) return endSleep();
+  const kd=e.target.closest("[data-slkind]"); if(kd){ const a=slActive(); if(a){ S.settings.sleepActive={...a, kind:kd.dataset.slkind}; saveSettings(); toast(kd.dataset.slkind==="nap"?"Saving this as a nap":"Saving this as your night sleep"); } } });
 setInterval(()=>{ const el=$("#sl-elapsed"), a=slActive(); if(el&&a) el.textContent=fmtDur(Math.round((Date.now()-a.startedAt)/60000)); }, 30000);
 
 function bootError(title, detail){

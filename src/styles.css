@@ -615,3 +615,15 @@ details.tf-d[open]>summary{margin-bottom:10px}
   .grid{display:block!important} .grid>.card{margin-bottom:10px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* ---------- sleep: two graphs + naps ---------- */
+.schart .sc-bar rect.nap{fill:#E7B547}
+.sc-key.nap{background:#E7B547}
+.schart .sc-avg{stroke:var(--ink);stroke-width:1;stroke-dasharray:4 4;opacity:.45}
+.schart .sc-avgt{fill:var(--ink);opacity:.7}
+.schart .sc-row{stroke:var(--sunk);stroke-width:6;stroke-linecap:round}
+.schart .sc-in{fill:#fff;font-size:10.5px;font-weight:600;font-family:var(--f-body);pointer-events:none}
+.slbar-wrap{display:flex;flex-direction:column;gap:4px}
+.slbar-wrap .sl-alt{align-self:center;padding:8px 10px;min-height:36px}
+.slnow .sl-kind{color:inherit;text-decoration:underline;font-size:inherit;padding:0;min-height:0;border:0;background:none;opacity:.9}
+.slbar-wrap .slbar .grow{flex:1}
