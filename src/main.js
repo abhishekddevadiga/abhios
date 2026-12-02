@@ -1690,7 +1690,7 @@ async function syncGcal(manual){
       if((e.status||"")==="cancelled") return;
       const id="gcal-"+String(e.id||e.eventId||e.iCalUID||(st.date+st.hm+(e.summary||e.title))).replace(/[^A-Za-z0-9_-]/g,"").slice(0,120);
       seen.add(id); const old=S.schedule[id];
-      const b={id,date:st.date,start:st.hm,end:en&&en.date===st.date?en.hm:"",title:String(e.summary||e.title||e.name||"Busy"),type:"Meeting",
+      const b={id,date:st.date,start:st.hm,end:en&&en.date===st.date?en.hm:"",title:String(e.summary||e.title||e.name||"Busy"),type:old&&old.type?old.type:"Meeting",
         notes:[e.location,e.conferenceUrl||e.hangoutLink||e.meetLink].filter(Boolean).map(String).join(" · "),done:old?!!old.done:false,source:"gcal",createdAt:old?old.createdAt:Date.now()};
       if(!old||JSON.stringify({...old,createdAt:0})!==JSON.stringify({...b,createdAt:0})){ S.schedule[id]=b; put("schedule/"+id,b,200); } n++; });
     Object.values(S.schedule).filter(b=>b.source==="gcal"&&b.date>=from&&b.date<=to&&!seen.has(b.id)).forEach(b=>{ delete S.schedule[b.id]; put("schedule/"+b.id,null,0); });

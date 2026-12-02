@@ -2,6 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { readBody, send, admin } from "./_lib/util.js";
 import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
+import { deleteEvent } from "./_lib/google.js";
 import { lastWeekReport, monthReport, looksLikeBlock } from "./_lib/abhi.js";
 import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
 
@@ -9,7 +10,8 @@ const HELP = `<b>Just type what happened</b>, like a chat:
 • <code>spent 450 dinner</code> · <code>got 20000 salary</code>
 • <code>call CA tomorrow !</code>  (! high, !! urgent, @work for work)
 • <code>2 bottles</code> · <code>walked 3000 steps</code> · <code>weight 74.5</code>
-• <code>meeting with Ravi fri 3pm</code>
+• <code>meeting with Ravi fri 3pm</code> (add an email to send an invite)
+• <code>block 2-5pm deep work</code> (goes on your Google Calendar too)
 • <code>journal: closed the deal today</code>
 • <code>focus 24 on client deck</code>
 
@@ -62,9 +64,11 @@ async function handle(upd) {
   if (!acts || !acts.length) acts = localParse(text, now);
   // Safety net: a meeting or time block with a time must land on the schedule, not the to-do list.
   if (looksLikeBlock(text) && !acts.some(x => x.type === "block")) { const lp = localParse(text, now); if (lp.some(x => x.type === "block")) acts = [...acts.filter(x => x.type !== "todo"), ...lp.filter(x => x.type === "block")]; }
+  const emails = (text.match(/[^\s@<>(),;]+@[^\s@<>(),;]+\.[a-z]{2,}/gi) || []).map(e => e.toLowerCase());
+  if (emails.length) acts.filter(x => x.type === "block").forEach(x => { x.attendees = emails; x.title = String(x.title || "").replace(/[^\s@]+@[^\s@]+\.[a-z]{2,}/gi, "").replace(/\s{2,}/g, " ").replace(/\b(with|and)\s*$/i, "").trim() || x.title; });
   const rec = recorder(st), lines = await applyActions(st, rec, acts, now);
   if (!lines.length) return sendTo(chatId, "I couldn't work out what to log. Try something like <code>spent 450 dinner</code> or <code>call CA tomorrow</code>. Type <code>help</code> for more.");
-  await saveState(st, { last: { items: rec.items, at: Date.now(), what: lines.join("\n") } });
+  await saveState(st, { last: { items: rec.items, gcal: rec.gcal, at: Date.now(), what: lines.join("\n") } });
   return sendTo(chatId, `Saved:\n${lines.map(esc).join("\n")}${aiMissed ? "\n\n<i>(Smart reading didn't respond, so I used simple mode.)</i>" : ""}`, { reply_markup: { inline_keyboard: [[{ text: "↩️ Undo", callback_data: "undo" }]] } });
 }
 
@@ -108,6 +112,7 @@ async function undo(st, chatId, msg) {
   const state = (await st.get("telegram/state")) || {}, last = state.last;
   if (!last || !last.items || !last.items.length) return sendTo(chatId, "Nothing to undo.");
   for (const it of last.items) { if (it.prev == null) await st.del(it.path); else await st.set(it.path, it.prev); }
+  for (const id of last.gcal || []) await deleteEvent(st.userId, id).catch(() => {});
   await saveState(st, { last: null });
   if (msg) await tg("editMessageReplyMarkup", { chat_id: chatId, message_id: msg.message_id, reply_markup: { inline_keyboard: [] } });
   return sendTo(chatId, `↩️ Undone:\n${esc(last.what || "")}`);

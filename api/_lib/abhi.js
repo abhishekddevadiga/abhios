@@ -1,6 +1,7 @@
 // Server-side read/write of the app's data (the `docs` table), used by the Telegram bot and the cron.
 // Mirrors the shapes the web app writes, so anything saved here shows up in the app straight away (realtime).
 import { admin } from "./util.js";
+import { createEvent, clashes } from "./google.js";
 
 export const TZ = "Asia/Kolkata";
 export const PRIOS = ["urgent", "high", "medium", "low"];
@@ -26,6 +27,7 @@ export const fmtDur = m => m == null ? "–" : Math.floor(m / 60) ? `${Math.floo
 export function store(userId) {
   const db = admin();
   const api = {
+    userId,
     async get(path) { const { data } = await db.from("docs").select("data").eq("user_id", userId).eq("path", path).maybeSingle(); return data ? data.data : null; },
     async set(path, data) {
       const { error } = await db.from("docs").upsert({ user_id: userId, path, coll: path.split("/")[0], data, updated_at: new Date().toISOString() });
@@ -50,9 +52,9 @@ export function store(userId) {
 
 // A write journal so the bot can offer "Undo" for the last message.
 export function recorder(st) {
-  const items = [];
+  const items = [], gcal = [];
   return {
-    items,
+    items, gcal,
     async set(path, data) { if (!items.find(i => i.path === path)) items.push({ path, prev: await st.get(path) }); await st.set(path, data); },
     async del(path) { if (!items.find(i => i.path === path)) items.push({ path, prev: await st.get(path) }); await st.del(path); },
   };
@@ -77,9 +79,19 @@ export async function applyActions(st, rec, acts, now) {
         done.push(`✅ To-do: ${a.title}${pr !== "medium" ? ` (${pr})` : ""} · ${due ? (due === now.day ? "today" : fmtDay(due)) : "Someday"}${a.time ? ` ${fmtTime(a.time)}` : ""}`); break;
       }
       case "block": {
-        const id = uid(), st0 = /^\d{2}:\d{2}$/.test(a.start || "") ? a.start : ""; if (st0 && !/^\d{2}:\d{2}$/.test(a.end || "")) a.end = addMin(st0, a.kind === "Meeting" ? 30 : 60);
-        await rec.set("schedule/" + id, { id, date: k, start: st0, end: /^\d{2}:\d{2}$/.test(a.end || "") ? a.end : "", title: String(a.title || "Block"), type: s.schedTypes.includes(a.kind) ? a.kind : "", notes: "", done: !!a.done, createdAt: Date.now() });
-        done.push(`📅 ${a.title} · ${fmtDay(k)}${a.start ? ` ${fmtTime(a.start)}` : ""}${a.end ? `–${fmtTime(a.end)}` : ""}`); break;
+        const st0 = /^\d{2}:\d{2}$/.test(a.start || "") ? a.start : ""; if (st0 && !/^\d{2}:\d{2}$/.test(a.end || "")) a.end = addMin(st0, a.kind === "Meeting" ? 30 : 60);
+        const end0 = /^\d{2}:\d{2}$/.test(a.end || "") ? a.end : "", title = String(a.title || "Block"), kind = s.schedTypes.includes(a.kind) ? a.kind : "";
+        let id = uid(), source = "", note = "";
+        if (st0 && end0 && !a.done && st.userId && process.env.GOOGLE_CLIENT_ID) {
+          try {
+            const busy = await clashes(st.userId, k, st0, end0).catch(() => []);
+            const ev = await createEvent(st.userId, { title, date: k, start: st0, end: end0, attendees: (a.attendees || []).filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)).slice(0, 20) });
+            if (ev && ev.id) { id = "gcal-" + String(ev.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 120); source = "gcal"; rec.gcal && rec.gcal.push(ev.id);
+              note = ` · 🗓 added to Google Calendar${(a.attendees || []).length ? `, invite sent to ${a.attendees.join(", ")}` : ""}`; if (busy.length) note += `\n   ⚠️ Clashes with: ${busy.slice(0, 3).join(", ")}`; }
+          } catch (e) { note = e.code === "google_denied" || e.code === "no_google" ? "\n   (Saved in abhiOS only. To add it to Google Calendar, tap Reconnect in abhiOS → Settings → Google Calendar.)" : "\n   (Saved in abhiOS only. Google Calendar didn't answer.)"; }
+        }
+        await rec.set("schedule/" + id, { id, date: k, start: st0, end: end0, title, type: kind, notes: "", done: !!a.done, ...(source ? { source } : {}), createdAt: Date.now() });
+        done.push(`📅 ${title} · ${fmtDay(k)}${st0 ? ` ${fmtTime(st0)}` : ""}${end0 ? `–${fmtTime(end0)}` : ""}${note}`); break;
       }
       case "meal": { const d = await dayDoc(); d.meals = [...(d.meals || []), { id: uid(), meal: ["Breakfast","Lunch","Dinner","Snacks"].includes(a.meal) ? a.meal : "Snacks", name: String(a.name || "Food"), kcal: Math.round(num(a.kcal)), protein: Math.round(num(a.protein)) }]; await rec.set("days/" + k, d); done.push(`🍽 ${a.meal || "Meal"}: ${a.name}${a.kcal ? ` · ~${Math.round(num(a.kcal))} kcal` : ""}`); break; }
       case "water": { const d = await dayDoc(); d.water = Math.max(0, num(d.water) + (Math.round(num(a.glasses)) || 1)); await rec.set("days/" + k, d); done.push(`💧 Water: ${d.water} / ${s.goals.water || 4} bottles${d.water >= (s.goals.water || 4) ? " · fully hydrated" : ""}`); break; }
@@ -146,7 +158,7 @@ function blockFrom(s, l, now, types) {
   if (date === now.day && !/\btoday|tonight\b/.test(l) && now.hm && t.start < now.hm) date = addDays(date, 1); // "meeting at 5" said at 11 PM means tomorrow
   const kind = meet ? "Meeting" : /\bgym|workout|run\b/.test(l) ? "Gym" : /\b(focus|deep work)\b/.test(l) ? "Focus" : /\b(travel|flight|drive)\b/.test(l) ? "Travel" : /\b(personal|family)\b/.test(l) ? "Personal" : "Work";
   const end = t.end || addMin(t.start, t.dur || (meet ? 30 : 60));
-  let title = s.replace(/^(please\s+)?(schedule|book|block|set up|setup|add|plan|reserve)\s+(a\s+|an\s+|my\s+)?(time\s+)?(for\s+)?/i, "")
+  let title = s.replace(/[^\s@]+@[^\s@]+\.[a-z]{2,}/gi, "").replace(/^(please\s+)?(schedule|book|block|set up|setup|add|plan|reserve)\s+(a\s+|an\s+|my\s+)?(time\s+)?(for\s+)?/i, "")
     .replace(/\b(on\s+)?(next\s+)?(today|tomorrow|tmrw|tmr|day after tomorrow|(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(day|nesday|rsday|urday|sday)?)\b/ig, "")
     .replace(/\b(from\s+)?\d{1,2}([:.]\d{2})?\s*(am|pm)?\s*(-|–|to|till|until)\s*\d{1,2}([:.]\d{2})?\s*(am|pm)?/ig, "").replace(/\b(at|@)\s*\d{1,2}([:.]\d{2})?\s*(am|pm)?/ig, "").replace(/\b\d{1,2}([:.]\d{2})?\s*(am|pm)\b/ig, "")
     .replace(/\bfor\s+(\d+(\.\d+)?\s*(h|hr|hrs|hour|hours|m|min|mins|minutes)|an hour|a hour|half an hour)\b/ig, "").replace(/\b(in the\s+)?(morning|afternoon|evening)\b/ig, "").replace(/\b(on|in|to)\s+(my\s+)?(google\s+)?calendar\b/ig, "").replace(/\b(google\s+)?calendar\b/ig, "")
