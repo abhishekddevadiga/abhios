@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { readBody, send, admin } from "./_lib/util.js";
 import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
 import { deleteEvent } from "./_lib/google.js";
-import { lastWeekReport, monthReport, looksLikeBlock, guessType } from "./_lib/abhi.js";
+import { lastWeekReport, monthReport, looksLikeBlock, guessType, finishFocusSrv } from "./_lib/abhi.js";
 import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
 
 const HELP = `<b>Just type what happened</b>, like a chat:
@@ -15,7 +15,7 @@ const HELP = `<b>Just type what happened</b>, like a chat:
 • <code>meeting with Ravi fri 3pm</code> (add an email to send an invite)
 • <code>block 2-5pm deep work</code> (goes on your Google Calendar too)
 • <code>journal: closed the deal today</code>
-• <code>focus 24 on client deck</code>
+• <code>focus 24 on client deck</code> · <code>deep work 1h</code> · <code>stop focus</code> · <code>focus status</code>
 
 <b>Ask or do</b>
 • <code>today</code> · <code>tasks</code> · <code>done 2</code> · <code>backlog</code>
@@ -54,6 +54,8 @@ async function handle(upd) {
   if (/^\/?(money|spent|spending|expenses?|how much (did i |have i )?spen[dt].*|spent (this month|today))$/.test(l)) return moneyReport(st, chatId, now);
   if (/^\/?undo$/.test(l)) return undo(st, chatId);
   const dm0 = /^(?:doing|now doing|start(?:ed|ing)?|working on|on)\s*[:\-]?\s+(.{2,})$/.exec(text.trim()); if (dm0 && !/\d\s*(am|pm)|\bat \d/i.test(dm0[1])) return actStart(st, chatId, now, dm0[1]);
+  if (/^\/?(stop|end|cancel|finish|done with)\s+(the\s+)?(focus|deep work|pomodoro|session)$/.test(l) || (/^\/?(stop|stopped|end|ended|stop timer)$/.test(l) && await focusRunning(st) && !(await actRunning(st)))) return focusStop(st, chatId);
+  if (/^\/?(focus status|focus\?|how much focus|focus left)$/.test(l)) return focusStatus(st, chatId, now);
   if (/^\/?(stop|stopped|end|ended|finished it|done with it|stop timer)$/.test(l)) return actStop(st, chatId, now);
   if (/^\/?(now|what am i doing|status)$/.test(l)) return actNow(st, chatId);
   if (/^(nap|napping|taking a nap|power nap|nap time)$/.test(l)) return sleepStart(st, chatId, now, "nap");
@@ -62,6 +64,10 @@ async function handle(upd) {
   const dm = /^(done|finished|tick)\s+(.+)$/.exec(l);
   if (dm) return doneTasks(st, chatId, now, dm[2]);
 
+  if (/^(start\s+)?(a\s+)?(focus|deep work|pomodoro|pomo)\b/.test(l) && !/\b(\d{1,2}\s*(am|pm)|ago)\b/.test(l)) {
+    const rec0 = recorder(st), lines0 = await applyActions(st, rec0, localParse(text, now).filter(x => x.type === "focus"), now);
+    if (lines0.length) { await saveState(st, { last: { items: rec0.items, at: Date.now(), what: lines0.join("\n") } }); return sendTo(chatId, lines0.map(esc).join("\n")); }
+  }
   // Anything else: work out what to log.
   let acts = null;
   if (process.env.ANTHROPIC_API_KEY) acts = await aiParse(st, userId, text, now).catch(e => { console.error("ai parse", e && e.status, e && e.message); return null; });
@@ -176,6 +182,21 @@ async function doneTasks(st, chatId, now, arg) {
   return sendTo(chatId, `${out.join("\n") || "Already done."}\n\n${open.length ? `${open.length} left today · ${total} pts so far` : `🎉 <b>Day cleared!</b> ${total} pts today.`}`);
 }
 
+async function focusRunning(st) { const s = (await st.get("settings/main")) || {}; return !!(s.focusActive && s.focusActive.startedAt); }
+async function actRunning(st) { const s = (await st.get("settings/main")) || {}; return !!(s.actActive && s.actActive.startedAt); }
+async function focusStop(st, chatId) {
+  const r = await finishFocusSrv(st, Date.now());
+  if (!r) return sendTo(chatId, "No focus session is running. Send <code>focus 24 on client deck</code> to start one.");
+  if (r.brk) return sendTo(chatId, "Break ended.");
+  if (!r.mins) return sendTo(chatId, "Stopped. That was under a minute, so it wasn't saved.");
+  return sendTo(chatId, `✅ Focus saved: <b>${esc(r.label)}</b> · ${fmtDur(r.mins)} (${fmtTime(r.start)}–${fmtTime(r.end)})\nToday: ${r.todayCount} ${r.todayCount === 1 ? "session" : "sessions"}, ${fmtDur(r.todayMins)}. It's on your Schedule too.`);
+}
+async function focusStatus(st, chatId, now) {
+  const s = (await st.get("settings/main")) || {}, a = s.focusActive;
+  if (!a || !a.startedAt) return sendTo(chatId, "No focus session running. Send <code>focus 24 on …</code> to start one.");
+  const el = Math.round((Date.now() - a.startedAt - (a.pausedTotal || 0)) / 60000);
+  return sendTo(chatId, a.mode === "stopwatch" ? `⏱ Focus${a.label ? ` on <b>${esc(a.label)}</b>` : ""}: ${fmtDur(el)} so far.` : `⏱ Focus${a.label ? ` on <b>${esc(a.label)}</b>` : ""}: ${fmtDur(el)} done, ${fmtDur(Math.max(0, a.planned - el))} left.`);
+}
 async function actStart(st, chatId, now, title) {
   const s = (await st.get("settings/main")) || {}, prev = s.actActive && s.actActive.startedAt ? s.actActive : null, t = Date.now();
   let msg = ""; if (prev) { const r = await actSave(st, prev, t); if (r) msg = `✓ Saved ${esc(prev.title)} (${fmtDur(r)})\n`; }

@@ -4,7 +4,7 @@
 import { admin, send, fail } from "./_lib/util.js";
 import { pushReady, pushToUser } from "./_lib/push.js";
 import { tgReady, sendTo, linkedChats } from "./_lib/telegram.js";
-import { store, todaySummary, localNow, fmtTime, esc, weekStartOf, lastWeekReport, monthReport } from "./_lib/abhi.js";
+import { store, todaySummary, localNow, fmtTime, fmtDur, esc, weekStartOf, lastWeekReport, monthReport, finishFocusSrv } from "./_lib/abhi.js";
 
 const WINDOW_MIN = 10, BRIEF_MIN = 8 * 60;
 const toMin = hm => { const m = /^(\d{1,2}):(\d{2})/.exec(hm || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -34,6 +34,14 @@ export default async function handler(req, res) {
       const dow = new Date(now.day + "T00:00:00Z").getUTCDay();
       if (dow === 0 && now.min >= 20 * 60 && now.min < 20 * 60 + 15 && await once(`week@${weekStartOf(now.day)}`)) { await sendTo(u.chatId, await lastWeekReport(store(uid), now, true)); total++; }
       if (now.day.endsWith("-01") && now.min >= 9 * 60 && now.min < 9 * 60 + 15 && await once(`month@${now.day.slice(0, 7)}`)) { await sendTo(u.chatId, await monthReport(store(uid), now, true)); total++; }
+    }
+    // A focus timer that ran out: save it and tell the user (works even with the app closed).
+    if (u.chatId) {
+      const st = store(uid), set0 = (await st.get("settings/main")) || {}, a = set0.focusActive;
+      if (a && a.startedAt && a.phase !== "break" && a.mode !== "stopwatch" && !a.pausedAt && Date.now() - a.startedAt - (a.pausedTotal || 0) >= a.planned * 60000 && await once(`focus@${a.id}`)) {
+        const r = await finishFocusSrv(st, a.startedAt + (a.pausedTotal || 0) + a.planned * 60000);
+        if (r && r.mins) { await sendTo(u.chatId, `✅ <b>Focus done:</b> ${esc(r.label)} · ${fmtDur(r.mins)}\nToday: ${r.todayCount} ${r.todayCount === 1 ? "session" : "sessions"}, ${fmtDur(r.todayMins)}. Take a short break, then send <code>focus</code> to go again.`); total++; }
+      }
     }
     const [{ data: todos }, { data: blocks }] = await Promise.all([
       db.from("docs").select("path, data").eq("user_id", uid).eq("coll", "todos").eq("data->>due", now.day).eq("data->>done", "false"),

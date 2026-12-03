@@ -105,7 +105,7 @@ export async function applyActions(st, rec, acts, now) {
       case "focus": {
         const full = (await st.get("settings/main")) || {}; const mins = Math.round(num(a.mins)) || num((full.focus || {}).len) || 24;
         full.focusActive = { id: uid(), phase: "focus", mode: "timer", planned: mins, label: String(a.label || ""), todoId: "", startedAt: Date.now(), pausedAt: null, pausedTotal: 0, distractions: 0 };
-        await rec.set("settings/main", full); done.push(`⏱ Focus ${mins} min started${a.label ? ` on ${a.label}` : ""}. It's running in the app.`); break;
+        await rec.set("settings/main", full); done.push(`⏱ Focus ${mins} min started${a.label ? ` on ${a.label}` : ""}, ends at ${fmtTime(addMin(now.hm, mins))}. I'll message you when it's done. Send "stop focus" to end early.`); break;
       }
     }
   }
@@ -199,7 +199,11 @@ function localParseOne(txt, now) {
   if (looksLikeBlock(s)) return [blockFrom(s, l, now)];
   if (/^(spent|paid|spend)\b/.test(l) && v) return [{ type: "expense", amount: v, note: s.replace(/^(spent|paid|spend)\s*₹?\s*[\d,.]+\s*(rs|rupees)?\s*(on|for)?\s*/i, "").replace(/\b(upi|cash|card|yesterday)\b/ig, "").trim(), date, mode: /\bcash\b/.test(l) ? "Cash" : /\bcard\b/.test(l) ? "Card" : "UPI", tags: [] }];
   if (/^(received|got|income|salary)\b/.test(l) && v) return [{ type: "income", amount: v, note: s.replace(/^\w+\s*₹?\s*[\d,.]+\s*(from)?\s*/i, ""), date, mode: "UPI", tags: [] }];
-  if (/^focus\b/.test(l)) return [{ type: "focus", mins: v || 24, label: s.replace(/^focus\s*(\d+\s*(m|min|mins|minutes)?)?\s*(on|for)?\s*/i, "") }];
+  if (/^(start\s+)?(a\s+)?(focus|deep work|pomodoro|pomo)\b/.test(l) && !/\b(\d{1,2}\s*(am|pm)|ago)\b/.test(l)) {
+    const hm = /(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours)\b/.exec(l), mm = /(\d+)\s*(m|min|mins|minutes)?\b/.exec(l);
+    const mins = hm ? Math.round(Number(hm[1]) * 60) : mm ? Number(mm[1]) : 0;
+    return [{ type: "focus", mins, label: s.replace(/^(start\s+)?(a\s+)?(focus|deep work|pomodoro|pomo)(\s+(session|timer))?\s*(for\s+)?(\d+(\.\d+)?\s*(hours|hour|hrs|hr|h|minutes|mins|min|m)?\b)?\s*(on|for)?\s*/i, "").trim() }];
+  }
   if (/\b(water|bottles?)\b/.test(l) && !/\b(have to|need to|task|buy|order)\b/.test(l)) return [{ type: "water", glasses: v || (/\b(one|a|an)\b/.test(l) ? 1 : 1), date }];
   if (/steps?\b/.test(l) && v) return [{ type: "steps", steps: v, date }];
   if (/^(weight|weigh)/.test(l) && v) return [{ type: "weight", kg: v, date }];
@@ -286,4 +290,21 @@ export async function monthReport(st, now, last) {
   const from = d.toISOString().slice(0, 10), to = addDays(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10), -1);
   const name = d.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
   return periodReport(st, from, last ? to : (to < now.day ? to : now.day), `${name}${last ? "" : " so far"}`);
+}
+
+// Ends a running focus session from the server (Telegram or the cron), saving it the same way the app does.
+export async function finishFocusSrv(st, endAt) {
+  const full = (await st.get("settings/main")) || {}, a = full.focusActive;
+  if (!a || !a.startedAt) return null;
+  full.focusActive = null; await st.set("settings/main", full);
+  if (a.phase === "break") return { brk: true };
+  const paused = (a.pausedTotal || 0) + (a.pausedAt ? endAt - a.pausedAt : 0);
+  const ms = Math.max(0, endAt - a.startedAt - paused), worked = a.mode === "stopwatch" ? ms : Math.min(ms, a.planned * 60000), mins = Math.round(worked / 60000);
+  if (mins < 1) return { mins: 0 };
+  const s0 = localNow(TZ, new Date(a.startedAt)), e0 = localNow(TZ, new Date(a.startedAt + paused + worked)), label = a.label || "Focus";
+  const f = { id: a.id, date: s0.day, start: s0.hm, end: e0.hm, startedAt: a.startedAt, mins, planned: a.mode === "stopwatch" ? null : a.planned, mode: a.mode || "timer", label, todoId: a.todoId || "", distractions: a.distractions || 0, note: "", createdAt: Date.now() };
+  await st.set("focus/" + f.id, f);
+  await st.set("schedule/focus-" + f.id, { id: "focus-" + f.id, date: f.date, start: f.start, end: f.end, title: "Focus: " + label, type: "Focus", notes: "", done: true, source: "focus", createdAt: Date.now() });
+  const today = (await st.coll("focus")).filter(x => x.date === s0.day);
+  return { mins, label, start: f.start, end: f.end, todayCount: today.length, todayMins: today.reduce((x, y) => x + num(y.mins), 0) };
 }
