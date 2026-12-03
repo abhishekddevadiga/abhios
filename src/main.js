@@ -25,6 +25,7 @@ const PRIOS = ["urgent","high","medium","low"];
 const PRIO_LABEL = {urgent:"Urgent",high:"High",medium:"Medium",low:"Low"};
 const CTYPES = ["Loan","EMI","Owed to someone","Owed to me","Commitment"];
 
+const ACT_TYPES = ["Focus","Work","Family","Friends","Travel","Errand","Meal","Break","Personal"];
 const DEFAULTS = {
   goals:{water:4, bottleMl:1000, waterV:2, sleepH:8, bedT:"23:00", wakeT:"07:00", kcal:2200, protein:120, steps:8000, weight:null},
   tags:[
@@ -48,7 +49,7 @@ const LS_KEY = "abhios-local-v2";
 const queue = {};
 
 function settings(){ return S.settings; }
-function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; if(!s.schedTypes.includes("Focus")) s.schedTypes=[...s.schedTypes,"Focus"]; if(!(d&&d.goals&&d.goals.waterV===2)){ s.goals.water=4; s.goals.waterV=2; if(!(d&&d.goals&&d.goals.bottleMl)) s.goals.bottleMl=1000; } return s; }
+function mergeSettings(d){ const s = {...structuredClone(DEFAULTS), ...(d||{})}; s.goals = {...DEFAULTS.goals, ...(d&&d.goals||{})}; s.forLists = {...DEFAULTS.forLists, ...(d&&d.forLists||{})}; ACT_TYPES.forEach(t=>{ if(!s.schedTypes.includes(t)) s.schedTypes=[...s.schedTypes,t]; }); if(!(d&&d.goals&&d.goals.waterV===2)){ s.goals.water=4; s.goals.waterV=2; if(!(d&&d.goals&&d.goals.bottleMl)) s.goals.bottleMl=1000; } return s; }
 const bml=()=>num(settings().goals.bottleMl)||1000;
 const litres=n=>(n*bml()/1000).toFixed(2).replace(/\.?0+$/,"")+" L";
 const bottleTxt=()=>`1 bottle = ${bml()>=1000?litres(1):bml()+" ml"}`;
@@ -754,6 +755,7 @@ views.today = { html(){
   return `<div class="head static"><span class="eyebrow">${esc(new Date().toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long"}))}</span><div class="row between" style="flex-wrap:nowrap;align-items:flex-end"><h1 class="hello">${greet}, ${esc(firstName())}</h1><button class="icon-btn phone-only" data-act="settings" aria-label="Settings">⚙</button></div><span class="small muted">${summary}</span></div>
   ${cmdBar()}
   ${slActive()?sleepButton(true):(new Date().getHours()>=20||new Date().getHours()<4)?sleepButton(false):""}
+  ${actCard()}
   ${nowNext(k)}
   <div class="hero hero4">
     ${stat(n0(num(d.steps)),"","Steps · goal "+n0(g.steps),'data-act="steps"',g.steps?num(d.steps)/g.steps*100:0)}
@@ -1131,6 +1133,70 @@ function pastDays(){
       ${bl.length?`<div class="plist">${bl.map(b=>`<div class="pl" data-act="blk:${esc(b.id)}"><span class="t">${b.start?esc(fmtTime(b.start)):"–"}</span><i style="background:${esc(b.type?typeColor(b.type):"#8A9794")}"></i><span class="grow ${b.done?"":"muted"}">${esc(b.title)}</span>${b.end&&blkMins(b)?`<span class="tiny muted">${fmtMins(blkMins(b))}</span>`:""}</div>`).join("")}</div>`:`<button class="btn ghost sm" data-scd="${k}">Log what you did</button>`}</section>`; }).join("");
   return `<div class="card-h" style="margin:22px 2px 10px"><h2>Last 3 days</h2><span class="tiny muted">What you actually did</span></div><div class="past3">${cards}</div>`;
 }
+/* ================= ACTIVITY TRACKER: log everything you do ================= */
+const actActive = () => { const a=settings().actActive; return a&&a.startedAt?a:null; };
+const ACT_CHIPS = [["Work","💼"],["Family","👨‍👩‍👦"],["Friends","🍻"],["Travel","🚗"],["Errand","🛒"],["Meal","🍽"],["Break","☕"],["Personal","🙂"]];
+const actEmoji = t => (ACT_CHIPS.find(c=>c[0]===t)||[0,"⏱"])[1];
+function guessType(txt){ const l=String(txt||"").toLowerCase();
+  if(/\b(mom|mum|mother|dad|father|papa|mummy|wife|husband|son|daughter|kids?|family|parents?|sister|brother|grand(ma|pa|mother|father)|uncle|aunt)\b/.test(l)) return "Family";
+  if(/\b(friends?|frnds?|buddies|party|hangout|hung out|went out|movie)\b/.test(l)) return "Friends";
+  if(/\b(lunch|dinner|breakfast|ate|eating|meal|snack)\b/.test(l)) return "Meal";
+  if(/\b(grocer|bank|shop|market|pharmacy|errand|bill|post office|atm|laundry|repair)\w*/.test(l)) return "Errand";
+  if(/\b(drive|driving|drove|commute|travel|flight|train|cab|uber|metro|drop|dropped|pick|picked)\w*/.test(l)) return "Travel";
+  if(/\b(gym|workout|run|running|yoga|walk)\b/.test(l)) return "Gym";
+  if(/\b(break|rest|nap|chill|tea|coffee)\b/.test(l)) return "Break";
+  if(/\b(work|client|office|deck|email|meeting|call|project|report|code|coding|review)\w*/.test(l)) return "Work";
+  return "Personal"; }
+function saveAct(a, end){ const mins=Math.round((end-a.startedAt)/60000); if(mins<1) return null;
+  const b={id:"act-"+uid(), date:key(new Date(a.startedAt)), start:hmOf(a.startedAt), end:hmOf(end), title:a.title||a.type||"Activity", type:a.type||guessType(a.title), notes:"", done:true, source:"act", createdAt:Date.now()};
+  setDoc("schedule", b); return {b, mins}; }
+function startAct(title, type){ title=String(title||"").trim(); type=type||guessType(title); const prev=actActive(), now=Date.now();
+  let msg=""; if(prev){ const r=saveAct(prev, now); if(r) msg=`Saved ${prev.title||prev.type} (${fmtMins(r.mins)}). `; }
+  S.settings.actActive={title:title||type, type, startedAt:now}; saveSettings(); toast(`${msg}Now: ${title||type} ${actEmoji(type)}`); }
+function stopAct(){ const a=actActive(); if(!a) return; S.settings.actActive=null; saveSettings(); const r=saveAct(a, Date.now());
+  if(!r){ toast("Under a minute, so it wasn't saved"); return; } toast(`Saved: ${a.title} · ${fmtMins(r.mins)}`, ()=>{ delDoc("schedule", r.b.id); S.settings.actActive=a; saveSettings(); }); }
+function actCard(inSched){
+  const a=actActive();
+  if(a){ const m=Math.round((Date.now()-a.startedAt)/60000);
+    return `<section class="card actnow ${inSched?"flat":""}"><div class="row between" style="flex-wrap:nowrap;gap:12px"><div style="min-width:0"><div class="eyebrow">Doing now · since ${esc(fmtTime(hmOf(a.startedAt)))}</div><div class="act-t">${actEmoji(a.type)} ${esc(a.title)}</div><div class="big" id="act-el">${fmtMins(m)}</div></div>
+      <button class="btn" data-actstop>Stop</button></div>
+      <div class="chips act-chips"><span class="tiny muted">Switch to</span>${ACT_CHIPS.filter(c=>c[0]!==a.type).slice(0,5).map(([t,e])=>`<button type="button" class="chip" data-actgo="${t}">${e} ${t}</button>`).join("")}</div></section>`; }
+  return `<section class="card actcard ${inSched?"flat":""}"><form class="row act-f" data-actform autocomplete="off" style="flex-wrap:nowrap"><input type="text" name="t" placeholder="What are you doing now?" aria-label="What are you doing now"><button class="btn">Start</button></form>
+    <div class="chips act-chips">${ACT_CHIPS.map(([t,e])=>`<button type="button" class="chip" data-actgo="${t}">${e} ${t}</button>`).join("")}</div>
+    ${inSched?"":`<button type="button" class="link tiny" data-actlog="${todayKey()}" style="align-self:flex-start">+ Log something you already did</button>`}</section>`;
+}
+function gapRow(k, a, b, gap){ return `<button class="gaprow" data-actlog="${k}" data-from="${a}" data-to="${b}"><span>${fmtMins(gap)} untracked · ${esc(fmtTime(a))} – ${esc(fmtTime(b))}</span><strong>+ Fill</strong></button>`; }
+function logSheet(k, from, to){
+  const nowT=nowHM(), isToday=k===todayKey(), end=to||(isToday?nowT:"18:00"), start=from||fromMin(toMin(end)-30);
+  sheet("Log what you did", `<form class="form" id="al" autocomplete="off">
+    <label class="f full">What<input type="text" id="al-t" placeholder="e.g. Dropped dad, Went out with friends" required></label>
+    <div class="stack full"><span class="eyebrow">Category</span><div class="chips" id="al-type">${ACT_CHIPS.map(([t,e])=>`<button type="button" class="chip" data-v="${t}" aria-pressed="false">${e} ${t}</button>`).join("")}</div></div>
+    <label class="f full">Date<input type="date" id="al-d" value="${esc(k)}"></label>
+    <label class="f">From<input type="time" id="al-a" value="${esc(start)}"></label>
+    <label class="f">To<input type="time" id="al-b" value="${esc(end)}"></label>
+    ${isToday&&!from?`<div class="chips full" id="al-q"><span class="tiny muted">Ended just now, took</span>${[15,30,45,60,90,120].map(m=>`<button type="button" class="chip" data-m="${m}">${fmtMins(m)}</button>`).join("")}</div>`:""}
+    <p class="tiny muted full mt0" id="al-dur"></p>
+    <button class="btn full">Save</button></form>`, (root,close)=>{
+    chipSelect(root,"#al-type",false); let typed=false;
+    $$("#al-type [data-v]",root).forEach(b=>b.addEventListener("click",()=>typed=true));
+    const dur=()=>{ const a=$("#al-a",root).value, b=$("#al-b",root).value; $("#al-dur",root).textContent=a&&b?`Takes ${fmtMins((toMin(b)-toMin(a)+1440)%1440)}`:""; }; dur();
+    root.addEventListener("input",e=>{ if(e.target.id==="al-t"&&!typed){ const g=guessType(e.target.value); $$("#al-type [data-v]",root).forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===g&&!!e.target.value.trim()))); } dur(); });
+    const q=$("#al-q",root); if(q) q.onclick=e=>{ const c=e.target.closest("[data-m]"); if(!c) return; const n=nowHM(); $("#al-b",root).value=n; $("#al-a",root).value=fromMin(toMin(n)-+c.dataset.m); dur(); };
+    $("#al",root).onsubmit=e=>{ e.preventDefault(); const title=$("#al-t",root).value.trim(); if(!title){ $("#al-t",root).focus(); return; }
+      const a=$("#al-a",root).value, b=$("#al-b",root).value, d=$("#al-d",root).value||k;
+      const type=picked(root,"#al-type")[0]||guessType(title);
+      setDoc("schedule",{id:"act-"+uid(), date:d, start:a, end:b, title, type, notes:"", done:true, source:"act", createdAt:Date.now()}); close(); toast(`Logged: ${title}${a&&b?" · "+fmtMins((toMin(b)-toMin(a)+1440)%1440):""}`); };
+    setTimeout(()=>{ const x=$("#al-t",root); if(x) x.focus(); },60);
+  });
+}
+document.addEventListener("submit", e=>{ const f=e.target.closest("[data-actform]"); if(!f) return; e.preventDefault(); const v=f.elements.t.value.trim(); if(!v){ f.elements.t.focus(); return; } startAct(v); });
+document.addEventListener("click", e=>{
+  const g=e.target.closest("[data-actgo]"); if(g){ const card=g.closest(".card"), f=card&&$("[data-actform]", card); const v=f&&f.elements.t.value.trim(); startAct(v||g.dataset.actgo, g.dataset.actgo); return; }
+  if(e.target.closest("[data-actstop]")) return stopAct();
+  const l=e.target.closest("[data-actlog]"); if(l){ logSheet(l.dataset.actlog, l.dataset.from, l.dataset.to); return; }
+});
+setInterval(()=>{ const el=$("#act-el"), a=actActive(); if(el&&a) el.textContent=fmtMins(Math.round((Date.now()-a.startedAt)/60000)); }, 30000);
+
 views.schedule = { html(){
   const k=SC.date, t=todayKey(), bl=blocksOn(k), done=bl.filter(b=>b.done).length;
   const d0=parseKey(k), mon=addDays(k,-((d0.getDay()+6)%7));
@@ -1139,7 +1205,10 @@ views.schedule = { html(){
   let list="";
   if(bl.length){
     const now=nowHM(); let placed=k!==t;
-    bl.forEach(b=>{ if(!placed && b.start && b.start>now){ list+=`<div class="nowline"><span>Now · ${esc(fmtTime(now))}</span></div>`; placed=true; } list+=blockRow(b); });
+    let lastEnd=null;
+    bl.forEach(b=>{ if(k<=t && lastEnd && b.start && (k<t||b.start<=now)){ const gap=toMin(b.start)-toMin(lastEnd); if(gap>=45) list+=gapRow(k,lastEnd,b.start,gap); }
+      if(!placed && b.start && b.start>now){ list+=`<div class="nowline"><span>Now · ${esc(fmtTime(now))}</span></div>`; placed=true; } list+=blockRow(b);
+      if(b.end && (!lastEnd || b.end>lastEnd)) lastEnd=b.end; else if(b.start && !b.end && (!lastEnd || b.start>lastEnd)) lastEnd=b.start; });
     if(!placed) list+=`<div class="nowline"><span>Now · ${esc(fmtTime(now))}</span></div>`;
   }
   return header("Schedule", k===t?"Plan today, log what you did":k>t?"Planning ahead":"Looking back", null, null, `<button class="btn sm" data-act="blk">+ Add</button>`)+`
@@ -1150,6 +1219,8 @@ views.schedule = { html(){
     <div class="week">${strip}</div>
     <div class="row between"><input type="date" id="sc-date" value="${esc(k)}" aria-label="Go to date" style="width:auto">${k!==t?`<button class="btn ghost sm" data-scd="${t}">Back to today</button>`:`<button class="btn ghost sm" data-scd="${addDays(t,1)}">Plan tomorrow</button>`}</div></section>
   <section class="card"><div class="card-h"><h2>${bl.length?`${bl.length} ${bl.length===1?"block":"blocks"} · ${done} done`:"Nothing here yet"}</h2></div>
+    ${k===t?actCard(true):""}
+    <button class="btn ghost sm full" data-actlog="${k}">+ Log something you did</button>
     ${gcalBar()}
     <form class="stack" id="scq" autocomplete="off"><input type="text" id="scq-title" placeholder="Quick add: meeting, task, what you did"><div class="row" style="flex-wrap:nowrap"><input type="time" id="scq-t" aria-label="Start time (optional)" style="flex:1"><button class="btn">Add</button></div></form>
     ${bl.length?`<div class="list">${list}</div>`:`<p class="empty">${k<t?"Log what you did on this day.":"Plan meetings, work blocks, gym or anything else. Tick each one when it's done."}</p>`}</section>
@@ -1457,7 +1528,7 @@ views.week = { html(){
     ${tags.length?`<span class="eyebrow">By tag</span><div class="list">${tags.map(([id,v])=>`<div class="item"><span class="grow">${id==="_none"?`<span class="tagdot">Untagged</span>`:tagLabel(id)}</span><span class="bar rp-bar"><i style="width:${Math.round(v/tags[0][1]*100)}%"></i></span><strong class="small">${rs(v)}</strong></div>`).join("")}</div>`:""}</section>
   <section class="card"><div class="card-h"><h2>To-dos</h2></div><div class="list">
     ${line("Done",`${st.tasksDone} <span class="tiny muted">${st.points} pts</span>`)}${line("Work / personal",`${st.proDone} / ${st.tasksDone-st.proDone}`)}${line("Cleared from backlog",st.fromBacklog)}${line("Overdue right now",st.overdue)}</div></section>
-  <section class="card sky"><div class="card-h"><h2>Time</h2><span class="tiny muted">${st.meetings} ${st.meetings===1?"meeting":"meetings"}</span></div>
+  <section class="card sky"><div class="card-h"><h2>Where your time went</h2><span class="tiny muted">${st.meetings} ${st.meetings===1?"meeting":"meetings"}</span></div>
     ${types.length?`<div class="tbar">${types.map(([ty,m])=>`<i style="flex:${m};background:${esc(typeColor(ty))}"></i>`).join("")}</div><div class="list">${types.map(([ty,m])=>line(`<span class="tagdot"><i style="background:${esc(typeColor(ty))}"></i>${esc(ty)}</span>`,fmtMins(m))).join("")}</div>`:`<p class="empty">No timed blocks on the schedule.</p>`}
     ${labels.length?`<span class="eyebrow">Focus went to</span><div class="list">${labels.map(([l,m])=>line(esc(l),fmtMins(m))).join("")}</div>`:""}</section>
   <section class="card mint"><div class="card-h"><h2>Habits</h2></div><div class="list">${st.habit.map(h=>`<div class="item"><span class="grow small">${esc(h.name)}</span>${r.isM?`<span class="bar rp-bar"><i style="width:${st.days?Math.round(h.n/st.days*100):0}%"></i></span>`:`<span class="strip">${st.ks.map(k=>`<i class="${habitDone(k,h.id)?"on":""}"></i>`).join("")}</span>`}<strong class="small">${h.n}/${st.days}</strong></div>`).join("")||`<p class="empty">No habits.</p>`}</div></section>
@@ -1555,7 +1626,7 @@ Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD
 {"type":"expense","amount":n,"tags":[tag names from list],"mode":"UPI"|"Cash"|"Card","note":"","date":""}
 {"type":"income","amount":n,"tags":[],"mode":"UPI","note":"","date":""}
 {"type":"todo","title":"","todoType":"Personal"|"Professional","priority":"urgent"|"high"|"medium"|"low","due":date or null,"time":"" }
-{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(st.schedTypes)},"done":false}  (meetings, appointments, time blocks; done:true if it already happened)
+{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(st.schedTypes)},"done":false}  (meetings, appointments, time blocks, and things he already did with a time or "X min ago" like "dropped dad 7:45 to 8:15" (done:true, kind Family/Friends/Travel/Errand/Meal/Break/Work/Personal). Never a todo when a meeting or a time range is given)
 {"type":"meal","meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks","name":"","kcal":estimate,"protein":estimate grams,"date":""}
 {"type":"water","glasses":n,"date":""}  (n = number of water bottles; "glasses" is just the field name)
 {"type":"steps","steps":n,"date":""}  (steps to ADD)

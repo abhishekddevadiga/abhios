@@ -627,3 +627,16 @@ details.tf-d[open]>summary{margin-bottom:10px}
 .slbar-wrap .sl-alt{align-self:center;padding:8px 10px;min-height:36px}
 .slnow .sl-kind{color:inherit;text-decoration:underline;font-size:inherit;padding:0;min-height:0;border:0;background:none;opacity:.9}
 .slbar-wrap .slbar .grow{flex:1}
+
+/* ---------- activity tracker ---------- */
+.actcard,.actnow{gap:10px}
+.actnow{background:var(--sky);box-shadow:none}
+.card.flat{box-shadow:none;background:var(--sunk);padding:12px;border-radius:16px}
+.actnow.flat{background:var(--sky)}
+.act-f input{flex:1;min-width:0}
+.act-chips{gap:6px;align-items:center}
+.act-chips .chip{min-height:36px}
+.act-t{font-weight:700;font-size:1.02rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actnow .big{font-size:1.6rem}
+.gaprow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:2px 0 6px;padding:9px 12px;border:1.5px dashed var(--line);border-radius:12px;background:none;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;min-height:40px}
+.gaprow strong{color:var(--accent);font-size:13px;white-space:nowrap}

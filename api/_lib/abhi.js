@@ -9,6 +9,7 @@ export const PTS = { urgent: 30, high: 20, medium: 10, low: 5 };
 const DEF_TAGS = [["t-food","Food"],["t-groc","Groceries"],["t-travel","Transport"],["t-bills","Bills"],["t-rent","Rent"],["t-shop","Shopping"],["t-health","Health"],["t-fun","Fun"],["t-salary","Salary"]].map(([id,name])=>({id,name}));
 const DEF_HABITS = [["h-food","Good food"],["h-nosmoke","No smoking"],["h-nodrink","No drinking"],["h-walk","Walked"],["h-gym","Gym"]].map(([id,name])=>({id,name}));
 const DEF_TYPES = ["Meeting","Work","Personal","Gym","Travel","Focus"];
+export const ACT_TYPES = ["Focus","Work","Family","Friends","Travel","Errand","Meal","Break","Personal"];
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 export const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
@@ -44,7 +45,7 @@ export function store(userId) {
     },
     async settings() {
       const s = (await api.get("settings/main")) || {};
-      return { ...s, tags: s.tags || DEF_TAGS, habits: s.habits || DEF_HABITS, schedTypes: s.schedTypes || DEF_TYPES, goals: { water: 4, steps: 8000, ...(s.goals || {}) } };
+      return { ...s, tags: s.tags || DEF_TAGS, habits: s.habits || DEF_HABITS, schedTypes: [...new Set([...(s.schedTypes || DEF_TYPES), ...ACT_TYPES])], goals: { water: 4, steps: 8000, ...(s.goals || {}) } };
     },
   };
   return api;
@@ -152,7 +153,32 @@ export function timesIn(l) {
   return { start, end, dur };
 }
 export const addMin = (t, m) => { const [h, mi] = t.split(":").map(Number), x = ((h * 60 + mi + m) % 1440 + 1440) % 1440; return hhmm(Math.floor(x / 60), x % 60); };
-export function looksLikeBlock(txt) { const l = String(txt).toLowerCase(); return (MEET_RE.test(l) || BLOCK_RE.test(l)) && !!timesIn(l).start; }
+export function guessType(txt) { const l = String(txt || "").toLowerCase();
+  if (/\b(mom|mum|mother|dad|father|papa|mummy|wife|husband|son|daughter|kids?|family|parents?|sister|brother|grand(ma|pa|mother|father)|uncle|aunt)\b/.test(l)) return "Family";
+  if (/\b(friends?|frnds?|buddies|party|hangout|hung out|went out|movie)\b/.test(l)) return "Friends";
+  if (/\b(lunch|dinner|breakfast|ate|eating|meal|snack)\b/.test(l)) return "Meal";
+  if (/\b(grocer|bank|shop|market|pharmacy|errand|bill|post office|atm|laundry|repair)\w*/.test(l)) return "Errand";
+  if (/\b(drive|driving|drove|commute|travel|flight|train|cab|uber|metro|drop|dropped|pick|picked)\w*/.test(l)) return "Travel";
+  if (/\b(gym|workout|run|running|yoga|walk)\b/.test(l)) return "Gym";
+  if (/\b(break|rest|nap|chill|tea|coffee)\b/.test(l)) return "Break";
+  if (/\b(work|client|office|deck|email|meeting|call|project|report|code|coding|review)\w*/.test(l)) return "Work";
+  return "Personal"; }
+const AGO_RE = /\b(\d+(?:\.\d+)?|an?|half an)\s*(m|min|mins|minutes|h|hr|hrs|hour|hours)\s+ago\b/;
+// "picked up mom 6 to 6:40pm", "dropped dad 30 min ago": something already done, with a time.
+export function looksLikeDone(txt) { const l = String(txt).toLowerCase(); if (MEET_RE.test(l) || BLOCK_RE.test(l)) return false; const t = timesIn(l); return AGO_RE.test(l) || !!(t.start && t.end); }
+export function looksLikeBlock(txt) { const l = String(txt).toLowerCase(); return ((MEET_RE.test(l) || BLOCK_RE.test(l)) && !!timesIn(l).start) || looksLikeDone(txt); }
+function doneFrom(s, l, now) {
+  let date = dateIn(l, now.day), start, end; const ag = AGO_RE.exec(l);
+  if (ag) { const n = ag[1] === "half an" ? 0.5 : /^an?$/.test(ag[1]) ? 1 : Number(ag[1]), m = /^h/.test(ag[2]) ? Math.round(n * 60) : Math.round(n); const t = timesIn(l.replace(AGO_RE, ""));
+    end = addMin(now.hm, -m); start = addMin(end, -(t.dur || 30)); }
+  else { const t = timesIn(l); start = t.start; end = t.end; if (date === now.day && !/\b(today|tomorrow|tmrw|tmr)\b/.test(l) && start > now.hm && toMin2(start) - 12 * 60 >= 0 && toMin2(start) - 12 * 60 <= toMin2(now.hm) && !/(am|pm)/.test(l)) { start = addMin(start, -720); end = addMin(end, -720); } }
+  let title = s.replace(AGO_RE, "").replace(/\b(from\s+)?\d{1,2}([:.]\d{2})?\s*(am|pm)?\s*(-|–|to|till|until)\s*\d{1,2}([:.]\d{2})?\s*(am|pm)?/ig, "").replace(/\b(at|@)\s*\d{1,2}([:.]\d{2})?\s*(am|pm)?/ig, "")
+    .replace(/\bfor\s+(\d+(\.\d+)?\s*(h|hr|hrs|hour|hours|m|min|mins|minutes)|an hour|half an hour)\b/ig, "").replace(/\b(today|yesterday)\b/ig, "").replace(/\s{2,}/g, " ").replace(/^[\s,:-]+|[\s,:-]+$/g, "").replace(/^(i\s+)/i, "").trim();
+  if (!title) title = "Activity";
+  const future = date > now.day || (date === now.day && start && start > now.hm);
+  return { type: "block", title: title[0].toUpperCase() + title.slice(1), date, start, end, kind: guessType(title), done: !future };
+}
+const toMin2 = t => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
 function blockFrom(s, l, now, types) {
   const t = timesIn(l), meet = MEET_RE.test(l); let date = dateIn(l, now.day);
   if (date === now.day && !/\btoday|tonight\b/.test(l) && now.hm && t.start < now.hm) date = addDays(date, 1); // "meeting at 5" said at 11 PM means tomorrow
@@ -169,6 +195,7 @@ function blockFrom(s, l, now, types) {
 function localParseOne(txt, now) {
   const s = txt.trim(), l = s.toLowerCase(), n = (l.match(/(\d[\d,]*\.?\d*)/) || [])[1], v = n ? num(n.replace(/,/g, "")) : 0, k = now.day;
   const date = dateIn(l, k);
+  if (looksLikeDone(s)) return [doneFrom(s, l, now)];
   if (looksLikeBlock(s)) return [blockFrom(s, l, now)];
   if (/^(spent|paid|spend)\b/.test(l) && v) return [{ type: "expense", amount: v, note: s.replace(/^(spent|paid|spend)\s*₹?\s*[\d,.]+\s*(rs|rupees)?\s*(on|for)?\s*/i, "").replace(/\b(upi|cash|card|yesterday)\b/ig, "").trim(), date, mode: /\bcash\b/.test(l) ? "Cash" : /\bcard\b/.test(l) ? "Card" : "UPI", tags: [] }];
   if (/^(received|got|income|salary)\b/.test(l) && v) return [{ type: "income", amount: v, note: s.replace(/^\w+\s*₹?\s*[\d,.]+\s*(from)?\s*/i, ""), date, mode: "UPI", tags: [] }];

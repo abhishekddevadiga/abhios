@@ -3,13 +3,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import { readBody, send, admin } from "./_lib/util.js";
 import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
 import { deleteEvent } from "./_lib/google.js";
-import { lastWeekReport, monthReport, looksLikeBlock } from "./_lib/abhi.js";
+import { lastWeekReport, monthReport, looksLikeBlock, guessType } from "./_lib/abhi.js";
 import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
 
 const HELP = `<b>Just type what happened</b>, like a chat:
 • <code>spent 450 dinner</code> · <code>got 20000 salary</code>
 • <code>call CA tomorrow !</code>  (! high, !! urgent, @work for work)
 • <code>2 bottles</code> · <code>walked 3000 steps</code> · <code>weight 74.5</code>
+• <code>doing: client deck</code> starts a timer, <code>stop</code> ends it, <code>now</code> shows it
+• <code>picked up mom 6 to 6:40pm</code> · <code>dropped dad 30 min ago</code> logs what you did
 • <code>meeting with Ravi fri 3pm</code> (add an email to send an invite)
 • <code>block 2-5pm deep work</code> (goes on your Google Calendar too)
 • <code>journal: closed the deal today</code>
@@ -51,6 +53,9 @@ async function handle(upd) {
   if (/^\/?backlog$/.test(l)) return listBacklog(st, chatId, now);
   if (/^\/?(money|spent|spending|expenses?|how much (did i |have i )?spen[dt].*|spent (this month|today))$/.test(l)) return moneyReport(st, chatId, now);
   if (/^\/?undo$/.test(l)) return undo(st, chatId);
+  const dm0 = /^(?:doing|now doing|start(?:ed|ing)?|working on|on)\s*[:\-]?\s+(.{2,})$/.exec(text.trim()); if (dm0 && !/\d\s*(am|pm)|\bat \d/i.test(dm0[1])) return actStart(st, chatId, now, dm0[1]);
+  if (/^\/?(stop|stopped|end|ended|finished it|done with it|stop timer)$/.test(l)) return actStop(st, chatId, now);
+  if (/^\/?(now|what am i doing|status)$/.test(l)) return actNow(st, chatId);
   if (/^(nap|napping|taking a nap|power nap|nap time)$/.test(l)) return sleepStart(st, chatId, now, "nap");
   if (/^(sleeping|going to (sleep|bed)|gn|good ?night|sleep now|off to bed)$/.test(l)) return sleepStart(st, chatId, now, "night");
   if (/^(awake|woke up|i'?m (up|awake)|gm|good ?morning|wake up)$/.test(l)) return sleepEnd(st, chatId, now);
@@ -171,6 +176,31 @@ async function doneTasks(st, chatId, now, arg) {
   return sendTo(chatId, `${out.join("\n") || "Already done."}\n\n${open.length ? `${open.length} left today · ${total} pts so far` : `🎉 <b>Day cleared!</b> ${total} pts today.`}`);
 }
 
+async function actStart(st, chatId, now, title) {
+  const s = (await st.get("settings/main")) || {}, prev = s.actActive && s.actActive.startedAt ? s.actActive : null, t = Date.now();
+  let msg = ""; if (prev) { const r = await actSave(st, prev, t); if (r) msg = `✓ Saved ${esc(prev.title)} (${fmtDur(r)})\n`; }
+  const type = guessType(title); title = title.trim().replace(/^./, c => c.toUpperCase());
+  s.actActive = { title, type, startedAt: t }; await st.set("settings/main", s);
+  return sendTo(chatId, `${msg}⏱ <b>${esc(title)}</b> started at ${fmtTime(now.hm)} · ${type}\nSend <code>stop</code> when you're done, or <code>doing: …</code> to switch.`);
+}
+async function actSave(st, a, end) {
+  const mins = Math.round((end - a.startedAt) / 60000); if (mins < 1) return 0;
+  const id = "act-" + uid(), s0 = localNow(TZ, new Date(a.startedAt)), e0 = localNow(TZ, new Date(end));
+  await st.set("schedule/" + id, { id, date: s0.day, start: s0.hm, end: e0.hm, title: a.title || a.type, type: a.type || guessType(a.title), notes: "", done: true, source: "act", createdAt: Date.now() });
+  return mins;
+}
+async function actStop(st, chatId, now) {
+  const s = (await st.get("settings/main")) || {}, a = s.actActive;
+  if (!a || !a.startedAt) return sendTo(chatId, "Nothing is running. Send <code>doing: picking up mom</code> to start.");
+  s.actActive = null; await st.set("settings/main", s);
+  const m = await actSave(st, a, Date.now());
+  return sendTo(chatId, m ? `✓ Saved <b>${esc(a.title)}</b> · ${fmtTime(localNow(TZ, new Date(a.startedAt)).hm)}–${fmtTime(now.hm)} (${fmtDur(m)})` : "That was under a minute, so I didn't save it.");
+}
+async function actNow(st, chatId) {
+  const s = (await st.get("settings/main")) || {}, a = s.actActive;
+  if (!a || !a.startedAt) return sendTo(chatId, "Nothing is running right now. Send <code>doing: …</code> to start tracking.");
+  return sendTo(chatId, `⏱ <b>${esc(a.title)}</b> for ${fmtDur(Math.round((Date.now() - a.startedAt) / 60000))} (since ${fmtTime(localNow(TZ, new Date(a.startedAt)).hm)}). Send <code>stop</code> when done.`);
+}
 async function sleepStart(st, chatId, now, kind) {
   const s = (await st.get("settings/main")) || {};
   if (s.sleepActive && s.sleepActive.startedAt) return sendTo(chatId, `You're already asleep since ${fmtTime(localNow(TZ, new Date(s.sleepActive.startedAt)).hm)} 😴 Send <code>awake</code> when you get up.`);
@@ -206,7 +236,7 @@ Reply with ONLY a JSON array of action objects. Allowed shapes (dates YYYY-MM-DD
 {"type":"expense","amount":n,"tags":[tag names from list],"mode":"UPI"|"Cash"|"Card","note":"","date":""}
 {"type":"income","amount":n,"tags":[],"mode":"UPI","note":"","date":""}
 {"type":"todo","title":"","todoType":"Personal"|"Professional","priority":"urgent"|"high"|"medium"|"low","due":date or null,"time":""}  (no date mentioned = today's date; null only if he says someday/later; a trailing "!" = high, "!!" = urgent, "@work" = Professional)
-{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(s.schedTypes)},"done":false}  (meetings, calls with people, appointments, interviews, "block/schedule X from 2 to 5". ALWAYS use block, never todo, when the message mentions a meeting/call/appointment/block AND a time. No end given: meeting = start + 30 min, other blocks = start + 60 min. Title like "Meeting with Ravi". done:true only if it already happened)
+{"type":"block","title":"","date":"","start":"","end":"","kind":one of ${JSON.stringify(s.schedTypes)},"done":false}  (things he ALREADY DID with a time or "X min ago", e.g. "picked up mom 6 to 6:40pm", "dropped dad 30 min ago", "out with friends 8-11pm" = block with done:true and kind Family/Friends/Travel/Errand/Meal/Break/Work/Personal; also meetings, calls with people, appointments, interviews, "block/schedule X from 2 to 5". ALWAYS use block, never todo, when the message mentions a meeting/call/appointment/block AND a time. No end given: meeting = start + 30 min, other blocks = start + 60 min. Title like "Meeting with Ravi". done:true only if it already happened)
 {"type":"meal","meal":"Breakfast"|"Lunch"|"Dinner"|"Snacks","name":"","kcal":estimate,"protein":estimate grams,"date":""}
 {"type":"water","glasses":n,"date":""}  (n = number of water bottles)
 {"type":"steps","steps":n,"date":""}  (steps to ADD)
