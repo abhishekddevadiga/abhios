@@ -169,3 +169,4 @@ export async function testPush() { return api("/api/push-test", {}); }
 
 /* ---------- telegram bot ---------- */
 export async function telegram(body) { return api("/api/telegram-link", body || {}); }
+export async function brain(body) { return api("/api/brain", body || {}); }

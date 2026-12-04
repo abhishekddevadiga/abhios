@@ -245,6 +245,10 @@ export async function todaySummary(st, now, opts = {}) {
     L.push("");
     L.push(`💧 ${num(d.water)}/${s.goals.water || 4} bottles · 👟 ${num(d.steps).toLocaleString("en-IN")} steps · 💸 ${rs(spent)} spent`);
   }
+  if (opts.morning) {
+    const br = (await st.coll("brain")).filter(x => !x.done && x.kind !== "idea"), hot = br.filter(x => x.prio === "hot"), pickB = (hot.length ? hot : br).sort((a, b) => a.createdAt - b.createdAt)[0];
+    if (pickB) { L.push(""); L.push(`🧠 <b>From your Brain</b>${hot.length > 1 ? ` · ${hot.length} 🔥` : ""}`); L.push(`  ${pickB.url ? `<a href="${esc(pickB.url)}">${esc(pickB.title)}</a>` : esc(pickB.title)}${pickB.type && pickB.type !== "Other" ? ` <i>(${esc(pickB.type)})</i>` : ""}`); }
+  }
   if (open.length) L.push(`\nReply <code>done 1</code> to tick a task.`);
   return { text: L.join("\n"), openIds: open.slice(0, 8).map(t => t.id) };
 }
@@ -253,7 +257,7 @@ export const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replac
 // Weekly / monthly report for Telegram, from the same docs the app reads.
 export const weekStartOf = k => { const [y, m, d] = k.split("-").map(Number); const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; return addDays(k, -wd); };
 export async function periodReport(st, from, to, title) {
-  const [s, days, money, todos, focus, sched, journal] = await Promise.all([st.settings(), st.coll("days"), st.coll("money"), st.coll("todos"), st.coll("focus"), st.coll("schedule"), st.coll("journal")]);
+  const [s, days, money, todos, focus, sched, journal, brain] = await Promise.all([st.settings(), st.coll("days"), st.coll("money"), st.coll("todos"), st.coll("focus"), st.coll("schedule"), st.coll("journal"), st.coll("brain")]);
   const inR = k => k && k >= from && k <= to, avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   let n = 0; for (let k = from; k <= to; k = addDays(k, 1)) n++;
   const ds = days.filter(d => inR(d.date)), toM = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ""); return m ? +m[1] * 60 + +m[2] : null; };
@@ -277,6 +281,8 @@ export async function periodReport(st, from, to, title) {
   Object.entries(byTag).sort((a, b) => b[1] - a[1]).slice(0, 3).forEach(([id, v]) => L.push(`   • ${esc(tagName(id))} ${rs(v)}`));
   L.push(`✅ ${done.length} tasks done · ${pts} pts · ⏱ focus ${fmtDur(Math.round(fm))}`);
   L.push(`📅 ${bl.filter(b => b.done).length}/${bl.length} schedule blocks done${meet ? ` · ${meet} ${meet === 1 ? "meeting" : "meetings"}` : ""} · 📓 journal ${jd} ${jd === 1 ? "day" : "days"}`);
+  const dk = t => localNow(TZ, new Date(t)).day, bs = brain.filter(x => x.createdAt && inR(dk(x.createdAt))), bd = brain.filter(x => x.done && x.doneAt && inR(dk(x.doneAt)));
+  if (bs.length || bd.length) L.push(`🧠 Brain: ${bs.length} saved${bs.filter(x => x.kind === "idea").length ? ` (${bs.filter(x => x.kind === "idea").length} ideas)` : ""} · ${bd.length} checked off`);
   const hb = habits.filter(h => h.n).map(h => `${esc(h.name)} ${h.n}/${n}`); if (hb.length) L.push(`🔁 ${hb.join(" · ")}`);
   L.push("", "Full report with charts: open abhiOS → Today → Reports.");
   return L.join("\n");

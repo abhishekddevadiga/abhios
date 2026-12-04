@@ -43,7 +43,7 @@ const DEFAULTS = {
 };
 
 /* ================= state + store ================= */
-const S = { settings: structuredClone(DEFAULTS), days:{}, money:{}, todos:{}, commitments:{}, schedule:{}, journal:{}, focus:{} };
+const S = { settings: structuredClone(DEFAULTS), days:{}, money:{}, todos:{}, commitments:{}, schedule:{}, journal:{}, focus:{}, brain:{} };
 let db = null, mode = "loading", downloads = null;
 const LS_KEY = "abhios-local-v2";
 const queue = {};
@@ -67,7 +67,7 @@ function delDoc(coll, id){ const o = S[coll][id]; delete S[coll][id]; put(coll+"
 const IDB = (()=>{ let p=null; const open=()=>p||(p=new Promise((res,rej)=>{ try{ const r=indexedDB.open("abhios",1); r.onupgradeneeded=()=>r.result.createObjectStore("kv"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } }));
   const tx=(mode,fn)=>open().then(d=>new Promise((res,rej)=>{ const t=d.transaction("kv",mode), st=t.objectStore("kv"), r=fn(st); t.oncomplete=()=>res(r&&r.result); t.onerror=()=>rej(t.error); }));
   return { get:k=>tx("readonly",st=>st.get(k)).catch(()=>null), set:(k,v)=>tx("readwrite",st=>st.put(v,k)).catch(()=>{}), del:k=>tx("readwrite",st=>st.delete(k)).catch(()=>{}) }; })();
-const COLLS=["days","money","todos","commitments","schedule","journal","focus"];
+const COLLS=["days","money","todos","commitments","schedule","journal","focus","brain"];
 let OFFLINE=false, OUTBOX={}, cacheTimer=null;
 function saveCache(){ clearTimeout(cacheTimer); cacheTimer=setTimeout(()=>{ if(!SESSION) return; const snap={user:{id:SESSION.user.id,email:SESSION.user.email,user_metadata:SESSION.user.user_metadata||{}},at:Date.now(),settings:S.settings}; COLLS.forEach(c=>snap[c]=S[c]); IDB.set("snap",snap); }, 1500); }
 async function loadCache(){ const snap=await IDB.get("snap"); if(!snap) return null; COLLS.forEach(c=>{ if(snap[c]) S[c]=snap[c]; }); if(snap.settings) S.settings=mergeSettings(snap.settings); return snap; }
@@ -148,7 +148,7 @@ async function init(){
   db = P.makeDb(SESSION.user.id);
   mode = "db";
   if(!snap) setStatus("Loading your data…");
-  const need = 8; let got = 0;
+  const need = 9; let got = 0;
   const slow = setTimeout(()=>{ if(snap) setOffline(true); else setStatus("Can't reach your data yet. If this keeps happening, your Supabase project may be paused: open supabase.com and press Restore."); }, snap?4000:10000);
   const fail = e => { clearTimeout(slow); console.error(e); if(snap) setOffline(true); else setStatus("Can't reach your database. If your Supabase project is paused, open supabase.com and press Restore, then reopen the app."); };
   const once = fn => { let seen=false; return s => { fn(s); if(!seen){ seen=true; if(++got>=need){ clearTimeout(slow); setStatus(null); OFFLINE=false; flushOutbox(); rollover(); setTimeout(()=>{ if(settings().gcalOn) syncGcal(false); }, 1500); } } render(); }; };
@@ -160,6 +160,7 @@ async function init(){
   db.collection("schedule").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("schedule", q)), fail);
   db.collection("journal").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("journal", q)), fail);
   db.collection("focus").orderBy("date","desc").limit(5000).onSnapshot(once(q => applyColl("focus", q)), fail);
+  db.collection("brain").limit(5000).onSnapshot(once(q => applyColl("brain", q)), fail);
   if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(()=>{});
 }
 function showLogin(){
@@ -253,7 +254,9 @@ const picked = (root, sel) => $$(sel+" [aria-pressed=true]", root).map(b=>b.data
 const views = {}; let current = "today";
 const sub = { fitness:"overview", money:"home", todos:"today", week:"week" };
 function route(){
-  const h=(location.hash||"").slice(1); current = views[h] ? h : "today";
+  let h=(location.hash||"").slice(1);
+  if(h.startsWith("brain?")){ const add=new URLSearchParams(h.slice(6)).get("add"); if(add) BR.pending=add; h="brain"; try{ history.replaceState(null,"","#brain"); }catch(e){} }
+  current = views[h] ? h : "today";
   $$("nav.tabs a").forEach(a=>{ if(a.dataset.tab===(current==="habits"||current==="week"?"today":current)) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
   render(); window.scrollTo(0,0);
   const v=$("#view"); v.classList.remove("enter"); void v.offsetWidth; v.classList.add("enter");
@@ -1232,6 +1235,127 @@ views.schedule = { html(){
     const start=$("#scq-t").value||""; setDoc("schedule",{id:uid(),date:SC.date,start,end:"",title,type:"",notes:"",done:SC.date<todayKey(),createdAt:Date.now()}); toast("Added"); setTimeout(()=>{ const x=$("#scq-title"); if(x){ x.value=""; x.focus(); } },0); };
 }};
 
+/* ================= BRAIN: links, ideas and notes you don't want to lose ================= */
+const BR = { view:"todo", cat:"", q:"", ask:null, asking:false, pending:null };
+const BR_TYPES = { Article:["📄","#E8F1FB"], Podcast:["🎧","#F3E9FB"], Video:["▶️","#FDECEA"], GitHub:["💻","#ECEFF1"], Doc:["📁","#FFF4DA"], Tool:["🛠","#E6F5EF"], Post:["💬","#E9F4FD"], Other:["🔗","#EEF1F0"], Idea:["💡","#FFF6CF"] };
+const PRIO = [["hot","🔥 Must check"],["soon","Soon"],["someday","Someday"]];
+const brCats = () => settings().brainCats || ["Work","Business ideas","Learning","Tech","Personal","Money"];
+const brItems = () => Object.values(S.brain||{});
+const brAgo = t => { const d=Math.floor((Date.now()-t)/864e5); return d<=0?"today":d===1?"yesterday":d<7?`${d}d ago`:d<60?`${Math.floor(d/7)}w ago`:fmtShort(key(new Date(t))); };
+const brIcon = it => { const [e,bg]=BR_TYPES[it.type]||BR_TYPES[it.kind==="idea"?"Idea":"Other"]; return `<span class="bico" style="background:${bg}">${e}</span>`; };
+const brRank = it => (it.prio==="hot"?0:it.prio==="soon"?1:2);
+function brList(){
+  let xs=brItems();
+  if(BR.ask) { const ids=BR.ask.ids||[]; return ids.map(id=>S.brain[id]).filter(Boolean); }
+  if(BR.view==="todo") xs=xs.filter(x=>!x.done&&x.kind!=="idea"); else if(BR.view==="ideas") xs=xs.filter(x=>x.kind==="idea"&&!x.done); else if(BR.view==="done") xs=xs.filter(x=>x.done);
+  if(BR.cat) xs=xs.filter(x=>x.cat===BR.cat);
+  const q=BR.q.trim().toLowerCase(); if(q) xs=xs.filter(x=>[x.title,x.summary,x.note,x.url,x.domain,x.cat,x.type,...(x.tags||[])].join(" ").toLowerCase().includes(q));
+  return xs.sort((a,b)=>BR.view==="done"?(b.doneAt||0)-(a.doneAt||0):(brRank(a)-brRank(b))||(b.createdAt-a.createdAt));
+}
+function brRow(it){
+  const meta=[it.domain, it.cat, it.kind==="idea"||it.reading?"":it.type, brAgo(it.createdAt)].filter(Boolean).map(esc).join(" · ");
+  return `<div class="bitem ${it.done?"isdone":""}" data-bopen="${esc(it.id)}">${brIcon(it)}
+    <div class="grow"><div class="bt">${it.prio==="hot"?`<span class="bhot">🔥</span>`:""}${esc(it.title||it.url||"Untitled")}</div>
+    ${it.reading?`<div class="bs shimmer">Reading the link…</div>`:it.summary?`<div class="bs">${esc(it.summary)}</div>`:""}
+    <div class="bm">${meta}${(it.tags||[]).length?` <span class="btags">${it.tags.map(t=>"#"+esc(t)).join(" ")}</span>`:""}</div></div>
+    <button class="bcheck ${it.done?"on":""}" data-bdone="${esc(it.id)}" aria-label="${it.done?"Mark not done":"Mark done"}">${it.done?"✓":""}</button></div>`;
+}
+views.brain = { html(){
+  const all=brItems(), xs=brList(), cats=brCats();
+  const cnt={todo:all.filter(x=>!x.done&&x.kind!=="idea").length, ideas:all.filter(x=>x.kind==="idea"&&!x.done).length, done:all.filter(x=>x.done).length, all:all.length};
+  const hot=all.filter(x=>!x.done&&x.prio==="hot").length;
+  return header("Brain", "Ideas, links and notes", null, null, `<button class="btn ghost sm" data-bcats>Categories</button>`)+`
+  <div class="brain">
+  <form class="bcap" id="bq" autocomplete="off"><textarea id="bq-t" rows="1" placeholder="Paste a link or an idea…" aria-label="Paste a link or write an idea"></textarea><button class="btn">Save</button></form>
+  <div class="bsearch"><input type="search" id="br-q" value="${esc(BR.q)}" placeholder="${SAMPLE?"Search, or describe what you need":"Search your Brain"}" aria-label="Search">${SAMPLE?`<button class="btn ghost sm" id="br-ask" ${BR.asking?"disabled":""}>${BR.asking?"Asking…":"Ask"}</button>`:""}</div>
+  ${BR.ask?`<div class="bask"><span class="grow small">${esc(BR.ask.answer||"Here's what I found.")}</span><button class="link tiny" data-bclear>Clear</button></div>`:`
+  <div class="seg bseg" role="group" aria-label="Brain views">${[["todo","To check",cnt.todo],["ideas","Ideas",cnt.ideas],["done","Done",cnt.done],["all","All",cnt.all]].map(([v,l,n])=>`<button data-bview="${v}" aria-pressed="${BR.view===v}">${l}${n?` <span class="bn">${n}</span>`:""}</button>`).join("")}</div>
+  <div class="bcats">${["",...cats].map(c=>`<button class="bchip" data-bcat="${esc(c)}" aria-pressed="${BR.cat===c}">${c?esc(c):"All"}</button>`).join("")}</div>`}
+  ${xs.length?`<div class="blist">${xs.slice(0,300).map(brRow).join("")}</div>`
+    :`<div class="bempty"><div style="font-size:2rem">🧠</div><p class="small muted">${all.length?(BR.q?"Nothing matches that.":"Nothing here."):"Save your first link or idea above. You can also paste links to the Telegram bot, or share from any app on your iPhone."}</p></div>`}
+  ${hot&&BR.view!=="todo"&&!BR.ask?`<p class="tiny muted" style="text-align:center">${hot} marked 🔥 must check</p>`:""}
+  </div>`;
+}, after(){
+  const ta=$("#bq-t"); if(ta){ const grow=()=>{ ta.style.height="auto"; ta.style.height=Math.min(160,ta.scrollHeight)+"px"; }; ta.oninput=grow;
+    ta.onkeydown=e=>{ if(e.key==="Enter"&&!e.shiftKey&&!matchMedia("(pointer:coarse)").matches){ e.preventDefault(); $("#bq").requestSubmit(); } }; }
+  const f=$("#bq"); if(f) f.onsubmit=e=>{ e.preventDefault(); const v=ta.value.trim(); if(!v){ ta.focus(); return; } brSave(v); ta.value=""; ta.style.height="auto"; };
+  const q=$("#br-q"); if(q){ q.oninput=()=>{ BR.q=q.value; if(BR.ask) BR.ask=null; const pos=q.selectionStart; render(); const n=$("#br-q"); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} } };
+    q.onkeydown=e=>{ if(e.key==="Enter"&&SAMPLE&&q.value.trim().split(/\s+/).length>=3){ e.preventDefault(); brAsk(q.value); } }; }
+  const ab=$("#br-ask"); if(ab) ab.onclick=()=>{ const v=($("#br-q")||{}).value||""; if(!v.trim()){ toast("Type what you're looking for first"); $("#br-q").focus(); return; } brAsk(v); };
+  if(BR.pending){ const v=BR.pending; BR.pending=null; brSave(v); }
+}};
+function brSave(v){
+  const m=v.match(/https?:\/\/[^\s<>"']+/i), url=m?m[0].replace(/[).,]+$/,""):"", note=m?v.replace(m[0],"").trim():"";
+  if(url){ const dup=brItems().find(x=>x.url===url); if(dup){ toast("Already in your Brain"); brSheet(dup.id); return; } }
+  let domain=""; try{ domain=url?new URL(url).hostname.replace(/^www\./,""):""; }catch(e){}
+  const it={id:uid(), kind:url?"link":"idea", url, domain, title:url?domain:v.split("\n")[0].slice(0,120), summary:"", note:url?note:(v.length>120||v.includes("\n")?v:""), type:url?"Other":"Idea",
+    cat:BR.cat||"", tags:[], prio:"soon", done:false, reading:!!url, createdAt:Date.now()};
+  if(BR.view==="done"||(url&&BR.view==="ideas")||(!url&&BR.view==="todo")) BR.view=url?"todo":"ideas";
+  setDoc("brain", it); toast(url?"Saved. Reading the link…":"Idea saved");
+  P.brain({url:url||null, text:url?note:v, cats:brCats()}).then(r=>{ const cur=S.brain[it.id]; if(!cur) return;
+    const n={...cur, reading:false, type:r.type||cur.type, summary:cur.summary||r.summary||"", tags:(cur.tags||[]).length?cur.tags:(r.tags||[]), cat:cur.cat||r.cat||""};
+    if(url){ n.title=cur.title===domain?(r.title||domain):cur.title; n.domain=r.domain||domain; n.url=r.url||url; }
+    else if(v.length>80 && r.title) n.title=r.title;
+    setDoc("brain", n); }).catch(()=>{ const cur=S.brain[it.id]; if(cur) setDoc("brain",{...cur, reading:false}); });
+}
+async function brAsk(q){
+  BR.asking=true; render();
+  const items=brItems().slice().sort((a,b)=>b.createdAt-a.createdAt).slice(0,500).map(x=>({id:x.id, t:x.title, s:(x.summary||"").slice(0,140), n:(x.note||"").slice(0,140), type:x.kind==="idea"?"Idea":x.type, cat:x.cat, tags:x.tags, saved:key(new Date(x.createdAt)), done:!!x.done, url:x.domain}));
+  try{ const r=await SAMPLE.json(`Today is ${todayKey()}. Abhishek is looking for something in his saved links and ideas. His question: ${JSON.stringify(q)}
+Saved items: ${JSON.stringify(items)}
+Return {"ids": up to 8 item ids that best match, best first, "answer": one short friendly line about what you found (or that nothing matches)}.`, {modelTier:"quick"});
+    BR.ask={ids:Array.isArray(r&&r.ids)?r.ids.map(String):[], answer:String(r&&r.answer||"")}; }
+  catch(e){ const m=aiErr(e); if(m) toast(m); else toast("Couldn't search with Claude. Try again."); }
+  BR.asking=false; render();
+}
+function brSheet(id){
+  const it=S.brain[id]; if(!it) return; const cats=brCats();
+  sheet(it.kind==="idea"?"Idea":"Saved link", `<form class="form" id="bs" autocomplete="off">
+    ${it.url?`<a class="blink full" href="${esc(it.url)}" target="_blank" rel="noopener">${brIcon(it)}<span class="grow"><strong>Open ${esc(it.type==="Podcast"?"podcast":it.type==="Video"?"video":"link")}</strong><span class="tiny muted">${esc(it.domain||it.url)}</span></span><span>↗</span></a>`:""}
+    <label class="f full">Title<input type="text" id="bs-title" value="${esc(it.title)}"></label>
+    ${it.summary?`<p class="small muted full mt0">${esc(it.summary)}</p>`:""}
+    <label class="f full">${it.kind==="idea"?"Details":"Your note"}<textarea id="bs-note" placeholder="${it.kind==="idea"?"Flesh out the idea…":"Why you saved it, what to look for…"}">${esc(it.note||"")}</textarea></label>
+    <div class="stack full"><span class="eyebrow">Priority</span><div class="seg" id="bs-prio">${PRIO.map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="${(it.prio||"soon")===v}">${l}</button>`).join("")}</div></div>
+    <div class="stack full"><span class="eyebrow">Category</span><div class="chips" id="bs-cat">${cats.map(c=>`<button type="button" class="chip" data-v="${esc(c)}" aria-pressed="${it.cat===c}">${esc(c)}</button>`).join("")}<button type="button" class="chip" id="bs-newcat">+ New</button></div></div>
+    <label class="f full">Tags<input type="text" id="bs-tags" value="${esc((it.tags||[]).join(", "))}" placeholder="pricing, ai, marketing"></label>
+    <button class="btn full">Save</button>
+    <div class="row full" style="gap:8px"><button type="button" class="btn ghost sm" id="bs-done">${it.done?"Mark not done":it.kind==="idea"?"Mark as done":"Mark as read"}</button><button type="button" class="btn ghost sm" id="bs-todo">Make it a to-do</button><button type="button" class="btn danger sm" id="bs-del">Delete</button></div>
+    <p class="tiny muted full mt0">Saved ${esc(brAgo(it.createdAt))}${it.doneAt&&it.done?` · done ${esc(brAgo(it.doneAt))}`:""}</p></form>`, (root,close)=>{
+    chipSelect(root,"#bs-cat",false);
+    $$("#bs-prio [data-v]",root).forEach(b=>b.onclick=()=>$$("#bs-prio [data-v]",root).forEach(x=>x.setAttribute("aria-pressed",String(x===b))));
+    $("#bs-newcat",root).onclick=()=>{ if($("#bs-nc",root)) return; $("#bs-newcat",root).insertAdjacentHTML("beforebegin",`<span class="row" style="flex-wrap:nowrap"><input type="text" id="bs-nc" placeholder="Category" style="width:140px"><button type="button" class="btn sm" id="bs-nc-ok">Add</button></span>`); $("#bs-nc",root).focus();
+      $("#bs-nc-ok",root).onclick=()=>{ const v=$("#bs-nc",root).value.trim(); if(!v) return; if(!brCats().includes(v)){ S.settings.brainCats=[...brCats(),v]; put("settings/main",S.settings,300); }
+        $$("#bs-cat [data-v]",root).forEach(x=>x.setAttribute("aria-pressed","false")); $("#bs-nc",root).parentElement.outerHTML=`<button type="button" class="chip" data-v="${esc(v)}" aria-pressed="true">${esc(v)}</button>`; }; };
+    const read=()=>({...S.brain[id], title:$("#bs-title",root).value.trim()||it.title, note:$("#bs-note",root).value.trim(), prio:(($("#bs-prio [aria-pressed=true]",root)||{}).dataset||{}).v||"soon",
+      cat:picked(root,"#bs-cat")[0]||"", tags:$("#bs-tags",root).value.split(",").map(x=>x.trim().replace(/^#/,"").toLowerCase()).filter(Boolean).slice(0,8)});
+    $("#bs",root).onsubmit=e=>{ e.preventDefault(); setDoc("brain",read()); close(); toast("Saved"); };
+    $("#bs-done",root).onclick=()=>{ const n=read(); n.done=!n.done; n.doneAt=n.done?Date.now():null; setDoc("brain",n); close(); toast(n.done?"Done ✓":"Moved back"); };
+    $("#bs-todo",root).onclick=()=>{ const n=read(); const t={id:uid(), title:(n.kind==="idea"?"":"Check: ")+n.title, type:n.cat==="Work"||n.cat==="Business ideas"?"Professional":"Personal", for:"", priority:n.prio==="hot"?"high":"medium", due:todayKey(), time:"", repeat:null, tags:[], details:[n.url,n.note].filter(Boolean).join("\n"), checklist:[], done:false, doneAt:null, doneDay:null, createdAt:Date.now()};
+      setDoc("brain",n); setDoc("todos",t); close(); toast("Added to today's to-dos"); };
+    $("#bs-del",root).onclick=()=>{ const old=delDoc("brain",id); close(); toast("Deleted",()=>setDoc("brain",old)); };
+  });
+}
+function brCatsSheet(){
+  const draw=()=>brCats().map((c,i)=>`<div class="row" style="flex-wrap:nowrap"><input type="text" data-bci="${i}" value="${esc(c)}" aria-label="Category name"><span class="tiny muted" style="flex:none;min-width:22px;text-align:right">${brItems().filter(x=>x.cat===c).length}</span><button type="button" class="x" data-bcrm="${i}" aria-label="Remove ${esc(c)}">×</button></div>`).join("");
+  sheet("Brain categories", `<div class="stack"><p class="small muted mt0">Rename by typing. Removing a category keeps its items, they just become uncategorised.</p><div class="stack" id="bc-list">${draw()}</div>
+    <form class="row" id="bc-add" style="flex-wrap:nowrap"><input type="text" id="bc-new" placeholder="New category"><button class="btn">Add</button></form></div>`, (root)=>{
+    const redraw=()=>{ $("#bc-list",root).innerHTML=draw(); };
+    $("#bc-add",root).onsubmit=e=>{ e.preventDefault(); const v=$("#bc-new",root).value.trim(); if(!v||brCats().includes(v)) return; S.settings.brainCats=[...brCats(),v]; put("settings/main",S.settings,300); $("#bc-new",root).value=""; redraw(); };
+    root.addEventListener("change",e=>{ const i=e.target.dataset&&e.target.dataset.bci; if(i==null) return; const old=brCats()[+i], v=e.target.value.trim(); if(!v||v===old||brCats().includes(v)){ e.target.value=old; return; }
+      const cs=[...brCats()]; cs[+i]=v; S.settings.brainCats=cs; put("settings/main",S.settings,300); brItems().filter(x=>x.cat===old).forEach(x=>setDoc("brain",{...x,cat:v})); if(BR.cat===old) BR.cat=v; toast(`Renamed to ${v}`); });
+    root.addEventListener("click",e=>{ const r=e.target.closest("[data-bcrm]"); if(!r) return; const c=brCats()[+r.dataset.bcrm];
+      S.settings.brainCats=brCats().filter(x=>x!==c); put("settings/main",S.settings,300); brItems().filter(x=>x.cat===c).forEach(x=>setDoc("brain",{...x,cat:""})); if(BR.cat===c) BR.cat=""; redraw(); render(); });
+  });
+}
+document.addEventListener("click", e=>{
+  const d=e.target.closest("[data-bdone]"); if(d){ e.stopPropagation(); const it=S.brain[d.dataset.bdone]; if(!it) return; const n={...it, done:!it.done, doneAt:!it.done?Date.now():null}; setDoc("brain",n); toast(n.done?"Done ✓":"Moved back",()=>setDoc("brain",it)); return; }
+  const o=e.target.closest("[data-bopen]"); if(o){ brSheet(o.dataset.bopen); return; }
+  const v=e.target.closest("[data-bview]"); if(v){ BR.view=v.dataset.bview; render(); return; }
+  const c=e.target.closest("[data-bcat]"); if(c){ BR.cat=BR.cat===c.dataset.bcat?"":c.dataset.bcat; render(); return; }
+  if(e.target.closest("[data-bclear]")){ BR.ask=null; BR.q=""; render(); return; }
+  if(e.target.closest("[data-bcats]")){ brCatsSheet(); return; }
+});
+
 /* ================= JOURNAL ================= */
 const JN = { date: todayKey(), q:"" };
 const jText = k => (S.journal[k]&&S.journal[k].text)||"";
@@ -1455,6 +1579,7 @@ function periodStats(from,to){
   const fs=ks.flatMap(k=>sessionsOn(k)), byLabel={}; fs.forEach(f=>{ const l=(f.label||"").trim()||"No label"; byLabel[l]=(byLabel[l]||0)+num(f.mins); });
   const bl=Object.values(S.schedule).filter(b=>inR(b.date)&&b.date<=last), byType={}; bl.forEach(b=>{ const m=blkMins(b); if(m) byType[b.type||"Other"]=(byType[b.type||"Other"]||0)+m; });
   const jn=ks.map(k=>jText(k)).filter(x=>x.trim());
+  const brs=brItems().filter(x=>inR(key(new Date(x.createdAt)))), brd=brItems().filter(x=>x.done&&x.doneAt&&inR(key(new Date(x.doneAt))));
   return {from, to, all, ks, scores, days:ks.length, avgScore:Math.round(avg(got.map(x=>x.s.score))), best, worst,
     sleep:avg(sl.map(x=>x.m))/60, sleepNights:sl.length, longest:sl.length?sl.reduce((a,b)=>b.m>a.m?b:a):null, shortest:sl.length?sl.reduce((a,b)=>b.m<a.m?b:a):null,
     bed:bedK.length?fromMin(avg(bedK.map(k=>off20(day(k).bed)))+1200):null, wake:wakeK.length?fromMin(avg(wakeK.map(k=>off20(day(k).wake)))+1200):null,
@@ -1466,6 +1591,7 @@ function periodStats(from,to){
     proDone:done.filter(x=>x.type==="Professional").length, overdue, habit,
     focusMins:fs.reduce((a,f)=>a+num(f.mins),0), focusSessions:fs.length, byLabel,
     blocks:bl.length, blocksDone:bl.filter(b=>b.done).length, meetings:bl.filter(b=>b.type==="Meeting").length, byType,
+    brainSaved:brs.length, brainIdeas:brs.filter(x=>x.kind==="idea").length, brainDone:brd.length,
     journalDays:jn.length, journalWords:jn.reduce((a,x)=>a+words(x),0)};
 }
 function weekStats(ws){ return periodStats(ws, addDays(ws,6)); }
@@ -1532,7 +1658,7 @@ views.week = { html(){
     ${types.length?`<div class="tbar">${types.map(([ty,m])=>`<i style="flex:${m};background:${esc(typeColor(ty))}"></i>`).join("")}</div><div class="list">${types.map(([ty,m])=>line(`<span class="tagdot"><i style="background:${esc(typeColor(ty))}"></i>${esc(ty)}</span>`,fmtMins(m))).join("")}</div>`:`<p class="empty">No timed blocks on the schedule.</p>`}
     ${labels.length?`<span class="eyebrow">Focus went to</span><div class="list">${labels.map(([l,m])=>line(esc(l),fmtMins(m))).join("")}</div>`:""}</section>
   <section class="card mint"><div class="card-h"><h2>Habits</h2></div><div class="list">${st.habit.map(h=>`<div class="item"><span class="grow small">${esc(h.name)}</span>${r.isM?`<span class="bar rp-bar"><i style="width:${st.days?Math.round(h.n/st.days*100):0}%"></i></span>`:`<span class="strip">${st.ks.map(k=>`<i class="${habitDone(k,h.id)?"on":""}"></i>`).join("")}</span>`}<strong class="small">${h.n}/${st.days}</strong></div>`).join("")||`<p class="empty">No habits.</p>`}</div></section>
-  <section class="card"><div class="card-h"><h2>Mind</h2></div><div class="list">${line("Average mood",st.mood?`${MOODS[Math.round(st.mood)-1][1]} ${st.mood.toFixed(1)}`:"–")}${line("Journal days",`${st.journalDays} / ${st.days}`)}${line("Words written",n0(st.journalWords))}</div></section>
+  <section class="card"><div class="card-h"><h2>Mind</h2></div><div class="list">${line("Average mood",st.mood?`${MOODS[Math.round(st.mood)-1][1]} ${st.mood.toFixed(1)}`:"–")}${line("Journal days",`${st.journalDays} / ${st.days}`)}${line("Words written",n0(st.journalWords))}${line("Saved to Brain",`${st.brainSaved}${st.brainIdeas?` <span class="tiny muted">${st.brainIdeas} ideas</span>`:""}`)}${line("Checked off in Brain",st.brainDone)}</div></section>
   <section class="card span2 rp-year"><div class="card-h"><h2>Your year</h2><span class="tiny muted">Life score per day</span></div>${yearHeat()}</section>
   </div>`;
 }, after(){
@@ -1566,7 +1692,7 @@ function rpSummary(st, r){
     food:{avgKcal:Math.round(st.kcal), kcalGoal:settings().goals.kcal, avgProtein:Math.round(st.protein), daysLogged:st.foodDays}, weight:st.wEnd?{start:num(st.wStart.weight), end:num(st.wEnd.weight)}:null,
     gym:{days:st.gymDays, newBests:st.prs}, money:{spent:st.spent, received:st.recv, previousPeriodSpent:st.prevSpent, byTag:Object.fromEntries(Object.entries(st.byTag).map(([id,v])=>[nm(id),v]))},
     todos:{done:st.tasksDone, points:st.points, work:st.proDone, fromBacklog:st.fromBacklog, overdueNow:st.overdue}, focus:{minutes:st.focusMins, sessions:st.focusSessions, byLabel:st.byLabel},
-    schedule:{blocks:st.blocks, done:st.blocksDone, meetings:st.meetings, minutesByType:st.byType}, habits:st.habit.map(h=>({name:h.name,days:h.n})), journal:{days:st.journalDays, words:st.journalWords},
+    schedule:{blocks:st.blocks, done:st.blocksDone, meetings:st.meetings, minutesByType:st.byType}, habits:st.habit.map(h=>({name:h.name,days:h.n})), journal:{days:st.journalDays, words:st.journalWords}, brain:{saved:st.brainSaved, ideas:st.brainIdeas, checkedOff:st.brainDone},
     daily:st.ks.map((k,i)=>({day:k, score:st.scores[i]?st.scores[i].score:null, sleepH:sleepMins(day(k))?+(sleepMins(day(k))/60).toFixed(1):null, mood:num(day(k).mood)||null, water:num(day(k).water), steps:num(day(k).steps), spent:spentOn(k), tasks:Object.values(S.todos).filter(x=>x.done&&x.doneDay===k).length, focusMin:focusMinsOn(k)}))};
 }
 function rpText(st, r){

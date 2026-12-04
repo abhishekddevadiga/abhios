@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { readBody, send, admin } from "./_lib/util.js";
 import { tgReady, tgSecret, tg, sendTo, userForChat } from "./_lib/telegram.js";
 import { deleteEvent } from "./_lib/google.js";
+import { describe, URL_RE, DEF_BRAIN_CATS } from "./_lib/brain.js";
 import { lastWeekReport, monthReport, looksLikeBlock, guessType, finishFocusSrv } from "./_lib/abhi.js";
 import { store, recorder, applyActions, localParse, todayLists, todaySummary, localNow, addDays, fmtDay, fmtTime, fmtDur, rs, num, esc, uid, PTS, TZ } from "./_lib/abhi.js";
 
@@ -20,6 +21,7 @@ const HELP = `<b>Just type what happened</b>, like a chat:
 <b>Ask or do</b>
 • <code>today</code> · <code>tasks</code> · <code>done 2</code> · <code>backlog</code>
 • <code>money</code> (spent today and this month)
+• Paste any link, or <code>idea: …</code>, to save it to your Brain · <code>brain</code> / <code>ideas</code> to see them
 • <code>week</code> · <code>last week</code> · <code>month</code> · <code>last month</code> for reports
 • <code>sleeping</code> when you go to bed (or <code>nap</code>), <code>awake</code> when you get up
 • <code>undo</code> takes back the last thing I saved`;
@@ -44,6 +46,10 @@ async function handle(upd) {
   const st = store(userId), now = localNow(TZ), l = text.toLowerCase().replace(/[?.!]+$/, "").trim();
 
   if (/^\/?help$/.test(l)) return sendTo(chatId, HELP);
+  // Brain: links and ideas
+  if (URL_RE.test(text) && !/^(spent|paid|got|received)\b/i.test(l)) return brainSave(st, chatId, text);
+  const im = /^(idea|brain|save|remember|thought)\s*[:\-]\s*([\s\S]{2,})$/i.exec(text.trim()); if (im) return brainSave(st, chatId, im[2], true);
+  if (/^\/?(brain|ideas|my ideas|saved|reading list|to read)$/.test(l)) return brainList(st, chatId, /ideas/.test(l));
   if (/^\/?(week|weekly|this week|report|weekly report)$/.test(l)) return sendTo(chatId, await lastWeekReport(st, now, true));
   if (/^\/?(last week)$/.test(l)) return sendTo(chatId, await lastWeekReport(st, now, false));
   if (/^\/?(month|monthly|this month|monthly report)$/.test(l)) return sendTo(chatId, await monthReport(st, now, false));
@@ -103,6 +109,7 @@ async function onButton(q) {
   const userId = await userForChat(chatId);
   if (!userId) return tg("answerCallbackQuery", { callback_query_id: q.id, text: "Not connected" });
   const st = store(userId), now = localNow(TZ), data = q.data || "";
+  if (data.startsWith("bhot:")) { const p = "brain/" + data.slice(5), it = await st.get(p); await tg("answerCallbackQuery", { callback_query_id: q.id, text: it ? "Marked 🔥 must check" : "Not found" }); if (it) await st.set(p, { ...it, prio: "hot" }); return; }
   if (data === "undo") { await tg("answerCallbackQuery", { callback_query_id: q.id }); return undo(st, chatId, q.message); }
   if (data.startsWith("done:")) {
     const r = await completeById(st, data.slice(5), now);
@@ -182,6 +189,24 @@ async function doneTasks(st, chatId, now, arg) {
   return sendTo(chatId, `${out.join("\n") || "Already done."}\n\n${open.length ? `${open.length} left today · ${total} pts so far` : `🎉 <b>Day cleared!</b> ${total} pts today.`}`);
 }
 
+async function brainSave(st, chatId, text, isIdea) {
+  const s = (await st.get("settings/main")) || {}, cats = s.brainCats || DEF_BRAIN_CATS;
+  const m = isIdea ? null : URL_RE.exec(text), url = m ? m[0].replace(/[).,]+$/, "") : "", note = m ? text.replace(m[0], "").trim() : "";
+  if (url) { const dup = (await st.coll("brain")).find(x => x.url === url); if (dup) return sendTo(chatId, `🧠 Already saved: <b>${esc(dup.title)}</b>`); }
+  const d = await describe({ url: url || null, text: url ? note : text }, cats);
+  const id = uid(), it = { id, kind: url ? "link" : "idea", url, domain: d.domain || "", title: url ? (d.title || url) : (text.length > 80 && d.title ? d.title : text.split("\n")[0].slice(0, 120)),
+    summary: d.summary || "", note: url ? note : (text.length > 120 || text.includes("\n") ? text : ""), type: url ? (d.type || "Other") : "Idea", cat: d.cat || "", tags: d.tags || [], prio: "soon", done: false, createdAt: Date.now() };
+  await st.set("brain/" + id, it);
+  await saveState(st, { last: { items: [{ path: "brain/" + id, prev: null }], at: Date.now(), what: "Brain: " + it.title } });
+  return sendTo(chatId, `🧠 <b>Saved to Brain</b>\n${esc(it.title)}${it.summary ? `\n<i>${esc(it.summary)}</i>` : ""}\n${[url ? it.type : "Idea", it.cat, ...(it.tags || []).map(t => "#" + t)].filter(Boolean).map(esc).join(" · ")}`,
+    { reply_markup: { inline_keyboard: [[{ text: "🔥 Must check", callback_data: "bhot:" + id }, { text: "↩️ Undo", callback_data: "undo" }]] } });
+}
+async function brainList(st, chatId, ideas) {
+  const all = (await st.coll("brain")).filter(x => !x.done && (ideas ? x.kind === "idea" : x.kind !== "idea"));
+  const r = x => x.prio === "hot" ? 0 : x.prio === "soon" ? 1 : 2; all.sort((a, b) => r(a) - r(b) || b.createdAt - a.createdAt);
+  if (!all.length) return sendTo(chatId, ideas ? "No open ideas. Send <code>idea: …</code> to save one." : "Nothing waiting in your Brain. Paste any link here to save it.");
+  return sendTo(chatId, `🧠 <b>${ideas ? "Your ideas" : "To check"}</b> · ${all.length}\n${all.slice(0, 10).map(x => `${x.prio === "hot" ? "🔥" : "•"} ${x.url ? `<a href="${esc(x.url)}">${esc(x.title)}</a>` : esc(x.title)}${x.cat ? ` <i>(${esc(x.cat)})</i>` : ""}`).join("\n")}${all.length > 10 ? `\n…and ${all.length - 10} more in the app` : ""}`);
+}
 async function focusRunning(st) { const s = (await st.get("settings/main")) || {}; return !!(s.focusActive && s.focusActive.startedAt); }
 async function actRunning(st) { const s = (await st.get("settings/main")) || {}; return !!(s.actActive && s.actActive.startedAt); }
 async function focusStop(st, chatId) {
