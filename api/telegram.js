@@ -37,7 +37,10 @@ export default async function handler(req, res) {
 async function handle(upd) {
   if (upd.callback_query) return onButton(upd.callback_query);
   const m = upd.message; if (!m || !m.chat || m.chat.type !== "private") return;
-  const chatId = m.chat.id, text = (m.text || m.caption || "").trim();
+  const chatId = m.chat.id, raw = (m.text || m.caption || "").trim();
+  // Links can arrive hidden behind text (a "text_link" entity, e.g. shared from another app): bring the URL into the text.
+  const hidden = (m.entities || m.caption_entities || []).filter(e => e.type === "text_link" && e.url && !raw.includes(e.url)).map(e => e.url);
+  const text = hidden.length ? `${raw}\n${hidden[0]}`.trim() : raw;
   if (/^\/start\b/.test(text)) return onStart(chatId, text.split(/\s+/)[1], m.from);
   const userId = await userForChat(chatId);
   if (!userId) return sendTo(chatId, "This is a private bot for abhiOS. To connect it, open abhiOS → Settings → Telegram.");
@@ -47,7 +50,8 @@ async function handle(upd) {
 
   if (/^\/?help$/.test(l)) return sendTo(chatId, HELP);
   // Brain: links and ideas
-  if (URL_RE.test(text) && !/^(spent|paid|got|received)\b/i.test(l)) return brainSave(st, chatId, text);
+  if ((URL_RE.test(text) || /^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|in|io|co|org|net|ai|dev|app|me|fm|ly|so|gg|xyz)(\/\S*)?$/i.test(text)) && !/^(spent|paid|got|received)\b/i.test(l))
+    return brainSave(st, chatId, URL_RE.test(text) ? text : "https://" + text.replace(/^https?:\/\//, ""));
   const im = /^(idea|brain|save|remember|thought)\s*[:\-]\s*([\s\S]{2,})$/i.exec(text.trim()); if (im) return brainSave(st, chatId, im[2], true);
   if (/^\/?(brain|ideas|my ideas|saved|reading list|to read)$/.test(l)) return brainList(st, chatId, /ideas/.test(l));
   if (/^\/?(week|weekly|this week|report|weekly report)$/.test(l)) return sendTo(chatId, await lastWeekReport(st, now, true));

@@ -1830,7 +1830,7 @@ document.addEventListener("click", e => {
   const wk=e.target.closest("[data-wk]"); if(wk){ if(sub.week==="month") WK.month=shiftMonth(WK.month||monthOf(todayKey()),+wk.dataset.wk); else WK.start=addDays(WK.start||weekStart(todayKey()),7*+wk.dataset.wk); render(); return; }
   const pb=e.target.closest("#plan-btn"); if(pb){ makePlan(pb); return; }
 });
-document.addEventListener("submit", e => { if(e.target.id==="cmd"){ e.preventDefault(); runCommand($("#cmd-in").value, e.target.querySelector("button")); } });
+document.addEventListener("submit", e => { if(e.target.id==="cmd"){ e.preventDefault(); const v=$("#cmd-in").value; if(/https?:\/\/\S+/i.test(v)&&!/^(spent|paid|got|received)\b/i.test(v.trim())){ brSave(v.trim()); $("#cmd-in").value=""; return; } runCommand(v, e.target.querySelector("button")); } });
 document.addEventListener("keydown", e => { if(e.key==="/" && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||"") && !$(".scrim")){ const i=$("#cmd-in"); if(i){ e.preventDefault(); i.focus(); } } });
 
 /* ================= GOOGLE CALENDAR SYNC ================= */
